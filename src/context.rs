@@ -1,6 +1,47 @@
 //! Turns a state report into the few lines added to each prompt.
 use crate::daemon::now_ms;
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::io::Read;
+use std::path::PathBuf;
+
+/// The hook's input names the session. Nobody may be writing to stdin, so do not wait for long.
+fn session_file() -> Option<PathBuf> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = std::io::stdin().take(1_000_000).read_to_string(&mut text);
+        let _ = tx.send(text);
+    });
+    let input = rx.recv_timeout(std::time::Duration::from_millis(400)).ok()?;
+    let id = serde_json::from_str::<Value>(&input).ok()?["session_id"].as_str()?.to_string();
+    let safe = !id.is_empty() && id.len() <= 100 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    safe.then_some(crate::daemon::runtime_dir().ok()?.join("seen").join(id))
+}
+
+/// The user's rules for this session: in full once, then one line until something changes.
+pub fn for_prompt(state: &Value) -> Option<String> {
+    let summary = summary(state)?;
+    // Without a session there is no telling what was given before. get_context still brings the rules.
+    let Some(file) = session_file() else { return Some(summary) };
+    let seen = std::fs::read_to_string(&file).unwrap_or_default();
+    let Some((rules, now)) = crate::levels::tell(&state["target"], Some(&seen)) else { return Some(summary) };
+    let _ = std::fs::create_dir_all(file.parent()?).and_then(|_| std::fs::write(&file, now));
+    Some(format!("{summary}\n\n{rules}"))
+}
+
+pub fn forget() {
+    if let Some(f) = session_file() {
+        let _ = std::fs::remove_file(f);
+    }
+}
+
+/// The same for an MCP client, whose session is the life of its connection.
+pub fn for_client(state: &mut Value, seen: &mut Option<String>) {
+    if let Some((rules, now)) = crate::levels::tell(&state["target"], seen.as_deref()) {
+        state["user_rules"] = json!(rules);
+        *seen = Some(now);
+    }
+}
 
 /// Names come from the document, so they are flattened and shortened before use.
 fn clean(v: &Value) -> Option<String> {

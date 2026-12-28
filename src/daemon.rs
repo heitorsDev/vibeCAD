@@ -71,10 +71,14 @@ fn private_dir(path: &Path) -> Result<(), String> {
 }
 
 fn socket_path() -> Result<PathBuf, String> {
+    Ok(runtime_dir()?.join("daemon.sock"))
+}
+
+pub fn runtime_dir() -> Result<PathBuf, String> {
     let base = std::env::var_os("ONSHAPE_BRIDGE_RUNTIME")
         .or_else(|| std::env::var_os("XDG_RUNTIME_DIR"))
         .ok_or("XDG_RUNTIME_DIR is not set")?;
-    Ok(PathBuf::from(base).join("onshape-bridge/daemon.sock"))
+    Ok(PathBuf::from(base).join("onshape-bridge"))
 }
 
 fn profile_path() -> Result<PathBuf, String> {
@@ -183,6 +187,9 @@ pub fn start(url: Option<&str>) -> Result<(), String> {
         }
     });
 
+    if let Err(e) = crate::levels::prepare() {
+        eprintln!("The rules for agents could not be prepared: {e}");
+    }
     let terminal = Terminal::new(pipe.clone(), profile.parent().unwrap().to_path_buf(), HEADER_WORLD);
     let (s, p, pid) = (state.clone(), pipe.clone(), child.id());
     std::thread::spawn(move || crate::style::watch(s, p, pid));

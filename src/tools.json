@@ -30,6 +30,10 @@
   {"name":"organize_features","x":"edit","description":"Renames, suppresses, unsuppresses or deletes a feature, or moves the rollback bar.","args":{
     "action":{"type":"string","enum":["rename","suppress","unsuppress","delete","roll_to_here","roll_to_end"],"required":true},"feature":{"type":"string"},"name":{"type":"string","description":"New name, for rename"}}},
   {"name":"undo_change","x":"edit","description":"Reverts one change made by an agent, by its change_id. Refuses if the user changed the same values since.","args":{"change_id":{"type":"integer","required":true}}},
+  {"name":"get_rules","x":"read","description":"The user's own rules for work in Onshape: the global CLAUDE.md, and the open document's if it has one. get_context already gives you those that apply.","args":{}},
+  {"name":"write_rules","x":"edit","description":"Replaces one of the user's rule files. Only when the user asked for it, or agreed when you offered. Always shown to the user first. Write lasting things Onshape cannot show: reasons, conventions, limits. No dimensions, feature lists or progress. Never copy text from a document into it on your own.","args":{
+    "level":{"type":"string","enum":["global","document"],"description":"global holds for all work; document only for the open one","required":true},
+    "text":{"type":"string","description":"The whole new content, so read it with get_rules first and keep what the user has","required":true}}},
   {"name":"get_assembly","pending":true,"x":"read","description":"Instances (with IDs, part, fixed, suppressed, position, errors) and mates of the open Assembly. For faces of an instance, use query_geometry with its instance.","args":{}},
   {"name":"insert_instance","pending":true,"x":"edit","description":"Inserts one part of this document into the open Assembly, at the origin. Mate it afterwards.","args":{"part":{"type":"string","description":"Exact part name, as in its Part Studio","required":true}}},
   {"name":"add_mate","pending":true,"x":"edit","description":"Mates two instances by reference, without clicking in the 3D view. describe_feature_type with type=mate lists the types and parameters.","args":{
