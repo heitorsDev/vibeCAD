@@ -46,7 +46,7 @@ function drawCard() {
       note, make("div", { className: "row" }, button("Use my selection", reply("picked"), "main"), button("Decline", reply("deny"))));
     return;
   }
-  const rows = (a.changes || []).slice(0, 40).map((c) => make("li", {}, c.what, c.from || c.to ? ": " : "", c.from ? make("s", { textContent: c.from }) : "", c.from && c.to ? " → " : "", make("b", { textContent: c.to || "" })));
+  const rows = (a.changes || []).slice(0, a.always_ask ? 400 : 40).map((c) => make("li", {}, c.what, c.from || c.to ? ": " : "", c.from ? make("s", { textContent: c.from }) : "", c.from && c.to ? " → " : "", make("b", { textContent: c.to || "" })));
   const more = (a.changes || []).length - rows.length;
   const buttons = [button("Allow once", reply("once"), "main")];
   if (!a.always_ask && a.rules.length) buttons.push(button("Allow for this session", reply("session")), button("Always allow", reply("always")));

@@ -95,7 +95,12 @@ pub fn run(call: &Value, state: &Mutex<State>, turn: &Mutex<()>, pipe: &Pipe) ->
         page_args = json!({});
         call["args"] = json!({});
     }
+    let file_tool = crate::levels::handles(&page_tool);
     let in_page = |method: &str, limit: Duration| {
+        if file_tool {
+            let target = current(&state.lock().unwrap())["target"].clone();
+            return crate::levels::run(method, &page_args, &target);
+        }
         let script = format!("window.__osb.{method}({}, {page_args})", json!(page_tool));
         pipe.eval(&session, None, &script, limit).unwrap_or_else(|e| fail("BRIDGE_ERROR", e))
     };
@@ -198,7 +203,11 @@ fn with_revision(mut out: Value, state: &Mutex<State>) -> Value {
 }
 
 fn edit(call: &Value, name: &str, session: &str, state: &Mutex<State>, pipe: &Pipe, in_page: &dyn Fn(&str, Duration) -> Value) -> Value {
+    let file_tool = crate::levels::handles(name);
     let stale = || {
+        if file_tool {
+            return None; // it does not touch the model, and the plan below is compared again
+        }
         let now = state.lock().unwrap().revision;
         (call["args"]["revision"].as_u64() != Some(now)).then(|| {
             let mut e = fail("STALE_STATE", "The model or tab changed since you read it, or no revision was given. Read again, then reconsider.");

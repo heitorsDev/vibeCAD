@@ -72,6 +72,20 @@ try:
     daemon = subprocess.Popen([BIN, "start", url], env=env); end = time.time() + 15
     while not run("status").get("available") and time.time() < end: time.sleep(0.1)
     r = asked("Deny", to=7); assert r["error"]["code"] == "DENIED"; ok("a rules file edited behind your back is not trusted")
+    # ---- the user's own rules ----
+    ctx = pathlib.Path(T + "/config/context"); assert "Do not choose for me" in (ctx / "CLAUDE.md").read_text() and (ctx / "app.md").exists(); ok("the global rules exist by default")
+    def hook(session, *cmd): return subprocess.run([BIN, *(cmd or ["context"])], env=env, input=json.dumps({"session_id": session}), capture_output=True, text=True).stdout
+    a, b, c = hook("s-1"), hook("s-1"), hook("s-2")
+    assert "Do not choose for me" in a and "undo_change" in a and "Do not choose for me" not in b and "Unchanged" in b and "Do not choose for me" in c, (a, b); ok("a prompt brings the rules once per session")
+    hook("s-1", "context-reset"); assert "Do not choose for me" in hook("s-1"); ok("and again after the conversation was shortened")
+    text = "Walls stay at 3 mm.\n"
+    r = asked("Deny", name="write_rules", level="document", text=text); assert r["error"]["code"] == "DENIED" and not (ctx / "documents").exists(), r
+    r = asked("Allow once", name="write_rules", level="document", text=text); assert r["ok"] and (ctx / "documents/aaa/CLAUDE.md").read_text() == "<!-- Onshape document: Doc A -->\n" + text, r; ok("rules are written only after you allow it")
+    assert "Walls stay at 3 mm." in hook("s-1"); ok("a changed file is given again")
+    req = [{"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": "get_context", "arguments": {}}} for i in (1, 2)]
+    out = subprocess.run([BIN, "mcp"], env=env, input="\n".join(map(json.dumps, req)) + "\n", capture_output=True, text=True).stdout.splitlines()
+    assert "Walls stay" in out[0] and "Walls stay" not in out[1] and "Unchanged" in out[1], out; ok("get_context does the same for every client")
+    r = asked("Allow once", name="write_rules", level="document", text="Other.\n"); assert r["ok"], r; ok("a second write asks again")
 finally:
     run("stop")
     try: daemon.wait(10)

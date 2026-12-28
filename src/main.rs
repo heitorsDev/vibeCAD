@@ -2,6 +2,7 @@ mod browser;
 mod context;
 mod daemon;
 mod gate;
+mod levels;
 mod mcp;
 mod style;
 mod terminal;
@@ -43,10 +44,15 @@ fn main() -> ExitCode {
         ["context"] => {
             // A prompt hook must never get in the way, so failures stay silent.
             if let Ok(state) = daemon::request("context") {
-                if let Some(text) = context::summary(&state) {
+                if let Some(text) = context::for_prompt(&state) {
                     println!("{text}");
                 }
             }
+            Ok(())
+        }
+        // The conversation was shortened, so the next prompt gets the user's rules in full again.
+        ["context-reset"] => {
+            context::forget();
             Ok(())
         }
         _ => Err(USAGE.to_string()),
