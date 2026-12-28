@@ -272,7 +272,7 @@ Drawn points need a 3D-to-screen conversion. The first attempt was about 5 px of
 | Need | Approach | Status |
 |---|---|---|
 | Use a custom feature | `add_feature`, from its live definition | Tested with a new feature |
-| Write or change code | Feature Studio editor | Tested by hand |
+| Write or change code | Feature Studio editor | Tested by hand. `get_featurescript` and `write_featurescript`: Built, off |
 | Compiler errors | Notices panel, with line and column | Tested |
 | Commit | Commit button | Tested |
 | Add from another document | "Add custom features" dialog | Seen |
@@ -312,10 +312,11 @@ Sprocket, Assembly mirror, Auto Layout, Belt Gen, Chain Gen, Pocket, Spring, C2C
 | Need | Status |
 |---|---|
 | List folders and documents | Seen on the documents page |
-| Open a document or tab | Tested |
+| Open a document or tab | Tested by hand. `list_tabs` and `open_tab`: Built, off |
 | Create Part Studio, Assembly, Variable Studio, Drawing, tab folder, import | Seen in the menu |
 | Create Feature Studio | Tested |
-| Rename, duplicate, move, copy or delete a tab | Seen in the menu |
+| Rename or duplicate a tab | `manage_tab`: Built, off |
+| Move, copy or delete a tab | Seen in the menu |
 | Feature folders, rename, reorder, suppress, rollback | Seen |
 | Versions, branches, merge, history | Open: the panel did not load on a poor connection |
 | Move documents between folders | Open |
@@ -342,7 +343,7 @@ Sidebar apps, such as the FRCDesign inserter, each have their own interface, and
 
 Learning and use both happen **through the browser**, in the panel you already have open and signed in. The bridge reads the panel's page and uses real clicks and typing. It does not call the app's servers or API directly.
 
-Status: **Open.** Three app icons are visible in the sidebar, but no panel has been opened or tested.
+Status: **Open.** `list_panels` can name the three apps in the sidebar (Built, off), but no panel has been opened or tested. Nothing more is built until reaching one is proven.
 
 **1. Learn (once per app)**
 1. You ask for something that needs the panel, and approve `learn_panel`.

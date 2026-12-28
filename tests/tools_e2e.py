@@ -70,6 +70,25 @@ try:
     u = edit("undo_change", change_id=copy["change_id"]); assert u["ok"] and len(tool("get_assembly")["instances"]) == 2, u; ok("undo removes the inserted part")
     r = edit("organize_instances", action="delete", item="I2"); assert r["ok"] and len(tool("get_assembly")["instances"]) == 1, r; ok("delete asks, then deletes")
 
+    # ---- tabs ----
+    t = tool("list_tabs"); assert [(x["name"], x["type"], x["open"]) for x in t["tabs"]][0] == ("Assembly 1", "Assembly", True), t
+    r = edit("manage_tab", action="rename", tab="Assembly 1", name="Gearbox"); assert r["ok"] and r["tab"]["name"] == "Gearbox", r; ok("rename a tab")
+    r = edit("manage_tab", action="duplicate", tab="Part Studio 1"); assert r["ok"] and r["tab"]["name"] == "Part Studio 1 - Copy", r; ok("duplicate a tab")
+    r = tool("open_tab", tab="Feature Studio 1"); assert r["ok"] and r["opened"]["open"], r; ok("open a tab")
+    assert code(tool("get_assembly")) == "UNSUPPORTED"
+
+    # ---- FeatureScript ----
+    c = tool("get_featurescript"); assert "boss = 1" in c["code"] and c["uncommitted"] is False and c["notices"]["unknown"], c; ok("read code")
+    r = edit("write_featurescript", replace=[{"old": "boss = 1", "new": "boss = oops()"}]); assert code(r) == "REGEN_ERROR" and r["error"]["notices"] == [{"message": "Function oops not found", "level": "warning", "at": [{"tab": "Feature Studio 1", "line": 4, "column": 9}]}], r
+    c = tool("get_featurescript"); assert "boss = 1" in c["code"] and c["uncommitted"] is False, c; ok("code with errors is put back, with the line returned")
+    r = edit("write_featurescript", replace=[{"old": "boss = 1", "new": "boss = 2"}]); assert r["ok"] and r["committed"], r
+    assert "boss = 2" in tool("get_featurescript")["code"]; ok("clean code is committed")
+    u = edit("undo_change", change_id=r["change_id"]); assert u["ok"] and "boss = 1" in tool("get_featurescript")["code"], u; ok("undo restores the old code")
+    r = edit("write_featurescript", answer=None, replace=[{"old": "e", "new": "f"}]); assert code(r) == "AMBIGUOUS", r
+    js("mock.mangle=true"); r = edit("write_featurescript", replace=[{"old": "boss = 1", "new": "addme = 1"}]); assert code(r) == "BRIDGE_ERROR" and "put back" in r["error"]["message"] and "boss = 1" in tool("get_featurescript")["code"], r; ok("a changed insertion is noticed and put back")
+    js("const t=document.querySelector('.ace_editor textarea');t.value+='// mine';t.oninput()"); r = edit("write_featurescript", answer=None, replace=[{"old": "boss = 1", "new": "boss = 3"}]); assert code(r) == "USER_BUSY", r; ok("your uncommitted code is never overwritten")
+
+    p = tool("list_panels"); assert p["panels"] == [{"id": "abc123", "name": "Part Inserter"}], p; ok("sidebar apps are listed")
     assert js("mock.trusted") is True; ok("only real clicks were used")
 finally:
     run("stop")

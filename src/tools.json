@@ -30,5 +30,13 @@
     "second":{"type":"object","required":true,"description":"As first, on another instance"},
     "parameters":{"type":"object","description":"Other mate parameters, such as offsets and limits"},"preview":{"type":"boolean","description":"Try it, report where the parts go, then cancel"}}},
   {"name":"organize_instances","pending":true,"x":"edit","description":"Fixes, suppresses, hides or deletes one instance of the open Assembly, or reverses that. Also deletes a mate.","args":{
-    "action":{"type":"string","enum":["fix","unfix","suppress","unsuppress","hide","show","delete"],"required":true},"item":{"type":"string","description":"Instance or mate, by ID or exact name","required":true}}}
+    "action":{"type":"string","enum":["fix","unfix","suppress","unsuppress","hide","show","delete"],"required":true},"item":{"type":"string","description":"Instance or mate, by ID or exact name","required":true}}},
+  {"name":"get_featurescript","pending":true,"x":"read","description":"The code of the open Feature Studio, whether it is committed, and compiler messages if the notices pane is open.","args":{}},
+  {"name":"write_featurescript","pending":true,"x":"edit","description":"Changes the code of the open Feature Studio, reads the compiler's messages and commits if there are none. Otherwise the old code is put back and the messages are returned.","args":{
+    "replace":{"type":"array","items":{"type":"object"},"description":"List of {old, new}. Each old text must occur exactly once. Prefer this for small changes"},"code":{"type":"string","description":"The whole file, instead of replace"},
+    "commit_with_notices":{"type":"boolean","description":"Commit even if Onshape reports problems. Only if the user asked"},"preview":{"type":"boolean","description":"Return the messages, then put the old code back"}}},
+  {"name":"list_tabs","pending":true,"x":"read","description":"The tabs of the open document, with IDs and types.","args":{}},
+  {"name":"open_tab","pending":true,"x":"show","description":"Opens another tab of this document in the user's window. Read again afterwards.","args":{"tab":{"type":"string","description":"Tab ID or exact name","required":true}}},
+  {"name":"manage_tab","pending":true,"x":"edit","description":"Renames or duplicates a tab.","args":{"action":{"type":"string","enum":["rename","duplicate"],"required":true},"tab":{"type":"string","description":"Tab ID or exact name","required":true},"name":{"type":"string","description":"New name, for rename"}}},
+  {"name":"list_panels","pending":true,"x":"read","description":"The sidebar apps the user has, such as part inserters. The bridge cannot operate them yet.","args":{}}
 ]

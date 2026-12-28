@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const ADAPTER: &str = include_str!("adapter.js");
 const TOOLS: &str = include_str!("page.js");
 /// Goes inside page.js, so it shares its helpers.
-const MORE_TOOLS: &str = include_str!("page_assembly.js");
+const MORE_TOOLS: &str = concat!(include_str!("page_assembly.js"), include_str!("page_tabs.js"));
 /// Everything drawn around Onshape, as one script. Each part checks that it is on an allowed page.
 const HEADER: &str = concat!("(() => {\n\"use strict\";\nif (window !== window.top || window.__osbHeader) return;\nconst allowed = __OSB_HOSTS__, host = location.hostname;\n",
     "if (!allowed.some((h) => host === h || host.endsWith(\".\" + h))) return;\n",
