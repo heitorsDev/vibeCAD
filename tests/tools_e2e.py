@@ -32,7 +32,7 @@ holds, moved = [False], []
 def tool(tool_name, **a):
     r = raw_tool(tool_name, **a)
     # Nobody touches the page between calls, so the revision in a reply must still be right a moment later.
-    if holds[0] and "revision" in r:
+    if holds[0] and "revision" in r and "revision" in a or tool_name == "open_tab":
         time.sleep(0.7); now = run("status")["revision"]
         if now != r["revision"]: moved.append((tool_name, code(r), r["revision"], now))
     return r
@@ -86,18 +86,6 @@ try:
 
     # ---- part studio ----
     assert tool("open_tab", tab="c1")["ok"]
-    m = tool("get_model"); assert m["ok"], m
-    assert [f["name"] for f in m["features"]] == ["Extrude 1"] and m["parts"][0]["name"] == "Part 1", m
-    depth = lambda f="Extrude 1": [p["value"] for p in tool("get_feature", feature=f)["parameters"]][0]
-    r = edit("edit_feature", answer=None, preview=True, feature="Extrude 1", parameters={"depth": "30 mm"}); assert r["applied"] is False and depth() == "25 mm", r; ok("a feature preview is cancelled")
-    r = edit("edit_feature", feature="Extrude 1", parameters={"depth": "13 mm"}); assert code(r) == "REGEN_ERROR" and "did not regenerate" in r["error"]["message"] and depth() == "25 mm", r; ok("a change that fails to build is cancelled")
-    r = edit("edit_feature", feature="Extrude 1", parameters={"depth": "30 mm"}); assert r["ok"] and r["after"] == {"depth": "30 mm"} and depth() == "30 mm", r
-    u = edit("undo_change", change_id=r["change_id"]); assert u["ok"] and depth() == "25 mm", u; ok("edit a feature and undo it")
-    r = edit("add_feature", type="extrude", parameters={"depth": "8 mm"}, name="Boss"); assert r["ok"] and r["name"] == "Boss" and depth("Boss") == "8 mm", r; boss = r
-    s = edit("organize_features", action="suppress", feature="Boss"); assert s["ok"] and s["features"][1]["suppressed"], s
-    u = edit("undo_change", change_id=s["change_id"]); assert u["ok"] and not u["features"][1]["suppressed"], u
-    n = edit("organize_features", action="rename", feature="Boss", name="Post"); assert n["ok"], n; ok("add, suppress and rename a feature")
-    u = edit("undo_change", change_id=boss["change_id"]); assert u["ok"] and len(tool("get_model")["features"]) == 1, u; ok("undo removes the added feature")
     r = tool("render_view", view="top"); assert r["ok"] and r["image"] and js("mock.keys.join()") == "shift+5,f", (r.get("error"), js("mock.keys.join()")); ok("a picture from the top")
     s = tool("highlight", items=["JIK"]); assert s["selected"] == ["JIK"], s
     r = tool("open_tab", tab="Feature Studio 1"); assert r["ok"] and r["opened"]["open"], r; ok("open a tab")

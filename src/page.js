@@ -1,6 +1,6 @@
 // The tools, as they run inside the Onshape page. Together with adapter.js, this is the only code
-// that knows Onshape's internals. Reading uses the page's own data; changes go through Onshape's
-// dialogs with real input, see page_ui.js, until they are converted to calls of its functions.
+// that knows Onshape's internals. Reading uses the page's own data; changes call Onshape's
+// own functions. The few that still send input are in page_ui.js, until they are converted.
 (() => {
   if (window !== window.top) return;
   const allowed = __OSB_HOSTS__;
@@ -451,8 +451,8 @@
     return (n && attempt(() => n.getSelection(model().viewer).getDeterministicId())) || x;
   };
   const sameValue = (p, a, b) => paramKind(p) === "geometry" ? JSON.stringify([...(a ?? [])].sort()) === JSON.stringify([...(b ?? [])].sort()) : String(a ?? "").replace(/\s+/g, " ") === String(b ?? "").replace(/\s+/g, " ");
-  const plain = (p) => (p?.queries ? p.queries.flatMap((q) => [...(q.deterministicIds ?? [])]) : p ? value(p, false) : null);
-  const label = (v) => Array.isArray(v) ? (v.length ? v.map((i) => { const e = attempt(() => entity(i)); return e?.kind ? `${e.shape ?? ""} ${e.kind} ${i}`.trim() : planeName(i)?.name ?? i; }).join(", ") : "nothing") : v === null || v === undefined ? "default" : String(v);
+  const plain = (p) => (p?.queries ? p.queries.flatMap((q) => q.deterministicIds?.length ? [...q.deterministicIds] : [q.featureId || null]) : p ? value(p, false) : null);
+  const label = (v) => Array.isArray(v) ? (v.length ? v.map((i) => { const e = attempt(() => entity(i)); return e?.kind ? `${e.shape ?? ""} ${e.kind} ${i}`.trim() : planeName(i)?.name ?? featureName(i) ?? i ?? "geometry without a name"; }).join(", ") : "nothing") : v === null || v === undefined ? "default" : String(v);
 
   function checkAll(spec, wanted, base) {
     const g = spec.gbtSpec, rows = [], now = { ...base };
@@ -487,15 +487,17 @@
       changes: rows.map((x) => ({ what: `${nodeName(n)}: ${x.p.parameterName}`, from: label(x.from), to: label(x.v) })), rows, f, n };
   };
   edits.edit_feature = async (a) => {
-    const { rows, f, n } = plans.edit_feature(a), id = n.getFeatureId(), base = values(f), before = partNames().length;
-    const seen = await act.changeFeature({ id, rows, base, preview: a.preview });
-    if (seen) return { applied: false, preview: seen };
+    const { rows, n } = plans.edit_feature(a), id = n.getFeatureId(), before = partNames().length;
+    const { preview } = await act.changeFeature({ id, rows, preview: a.preview });
+    if (preview) return { applied: false, preview };
     const now = model().featureIdToFeature.get(id), get = (x) => plain(now.parameters.find((y) => y.parameterId === x.p.parameterId));
-    const wrong = rows.filter((x) => !sameValue(x.p, get(x), x.v));
+    const wrong = rows.filter((x) => !holds(x.p, now.parameters.find((y) => y.parameterId === x.p.parameterId), x.v));
+    // Some geometry cannot be named, so it could not be chosen again.
+    const lost = rows.some((x) => Array.isArray(x.from) && x.from.includes(null));
     return { applied: true, feature: nodeName(n), after: Object.fromEntries(rows.map((x) => [x.p.parameterId, get(x)])), before: Object.fromEntries(rows.map((x) => [x.p.parameterId, x.from])),
       ...(wrong.length ? { warning: `Onshape stored a different value for ${wrong.map((x) => x.p.parameterId).join(", ")}. Check "after".` } : {}),
       errors: model().regenErrors.errors.length, parts: parts(), part_count_before: before,
-      undo: { tool: "edit_feature", args: { feature: id, parameters: Object.fromEntries(rows.map((x) => [x.p.parameterId, x.from])), expect: Object.fromEntries(rows.map((x) => [x.p.parameterId, get(x)])) } } };
+      ...(lost ? { undo_note: "vibeCAD cannot name the geometry that was selected before, so it cannot revert this. The user can press Ctrl+Z." } : { undo: { tool: "edit_feature", args: { feature: id, parameters: Object.fromEntries(rows.map((x) => [x.p.parameterId, x.from])), expect: Object.fromEntries(rows.map((x) => [x.p.parameterId, get(x)])) } } }) };
   };
 
   plans.add_feature = ({ type, parameters = {}, name }) => {
@@ -506,24 +508,25 @@
     const rows = checkAll(spec, parameters, defaults);
     if (name !== undefined && (typeof name !== "string" || !name.trim() || name.length > 200)) stop("INVALID_PARAMETER", "name must be a short text");
     const changes = [{ what: `Add ${spec.getDisplayName()}${name ? ` "${name}"` : ""}`, from: "", to: spec.gbtSpec.featureType }, ...rows.map((x) => ({ what: x.p.parameterName, from: "default", to: label(x.v) }))];
-    return { ...where(), subjects: [g.featureType], affects: partNames(), changes, rows, spec, defaults };
+    return { ...where(), subjects: [g.featureType], affects: partNames(), changes, rows, spec };
   };
   edits.add_feature = async (a) => {
-    const { rows, spec, defaults } = plans.add_feature(a), g = spec.gbtSpec;
+    const { rows, spec } = plans.add_feature(a), g = spec.gbtSpec;
     const before = new Set(model().featureIdToFeature.keys());
-    const seen = await act.addFeature({ spec, rows, base: defaults, preview: a.preview });
-    if (seen) return { applied: false, preview: seen };
+    const { preview } = await act.addFeature({ spec, rows, preview: a.preview });
+    if (preview) return { applied: false, preview };
     const added = [...model().featureIdToFeature.keys()].filter((k) => !before.has(k));
     if (added.length !== 1) stop("BRIDGE_ERROR", `Expected one new feature but found ${added.length}. Read the model again.`);
     let unnamed = null;
     if (a.name) try { await act.renameFeature(added[0], a.name); } catch (e) { unnamed = `Added, but not renamed: ${e.message}`; }
     const f = model().featureIdToFeature.get(added[0]), n = findFeature(added[0]);
-    const wrong = rows.filter((x) => !sameValue(x.p, plain(f.parameters.find((y) => y.parameterId === x.p.parameterId)), x.v)).map((x) => x.p.parameterId);
+    const wrong = rows.filter((x) => !holds(x.p, f.parameters.find((y) => y.parameterId === x.p.parameterId), x.v)).map((x) => x.p.parameterId);
     return { applied: true, feature_id: added[0], name: nodeName(n), type: g.featureType, error: problem(n), ...(wrong.length ? { warning: `Stored differently: ${wrong.join(", ")}` } : {}),
       ...(unnamed ? { name_warning: unnamed } : {}), errors: model().regenErrors.errors.length, parts: parts(), undo: { tool: "organize_features", args: { action: "delete", feature: added[0] } } };
   };
 
   // ---- feature list ----
+  const bar = () => attempt(() => model().getRollbackBarNodeIndex(), -1);
   const ORGANIZE = {
     rename: { needs: "name" }, suppress: { test: (n) => n.getIsSuppressed(), undo: "unsuppress" },
     unsuppress: { test: (n) => !n.getIsSuppressed(), undo: "suppress" },
@@ -532,8 +535,9 @@
   plans.organize_features = ({ action, feature, name }) => {
     need("Part Studio"); checkFree();
     const o = ORGANIZE[action] ?? stop("INVALID_PARAMETER", `action must be one of ${Object.keys(ORGANIZE).join(", ")}`);
-    if (action === "roll_to_end") return { ...where(), subjects: [action], changes: [{ what: "Roll to the end", from: "", to: "" }] };
+    if (action === "roll_to_end") return bar() >= nodes().length - 1 ? stop("INVALID_PARAMETER", "It is already at the end") : { ...where(), subjects: [action], o, changes: [{ what: "Roll to the end", from: "", to: "" }] };
     const n = findFeature(feature);
+    if (!model().featureIdToFeature.has(n.getFeatureId())) stop("UNSUPPORTED", `${nodeName(n)} is a folder or built-in geometry, which vibeCAD cannot organize yet`);
     if (o.needs && (typeof name !== "string" || !name.trim())) stop("INVALID_PARAMETER", "name is needed");
     if (o.test && attempt(() => o.test(n))) stop("INVALID_PARAMETER", `${nodeName(n)} is already so`);
     return { ...where(), subjects: [action], always_ask: !!o.always, affects: partNames(), n, o,
@@ -542,13 +546,15 @@
   edits.organize_features = async (a) => {
     const { n, o } = plans.organize_features(a);
     if (a.preview) stop("UNSUPPORTED", "This action has no preview");
-    const id = n?.getFeatureId(), old = n && nodeName(n);
+    const id = n?.getFeatureId(), old = n && nodeName(n), at = bar(), rolls = a.action.startsWith("roll_");
+    const above = attempt(() => nodes()[at - 1].getFeatureId()), rolled = at < nodes().length - 1;
     if (a.action === "rename") await act.renameFeature(id, a.name);
     else await act.organizeFeature(a.action, id);
-    if (a.action === "delete" && !(await until(() => !model().featureIdToFeature.has(id), 5000))) stop("BRIDGE_ERROR", "Onshape did not delete it. Is a confirmation open?");
+    if (a.action === "delete" && !(await until(() => !model().featureIdToFeature.has(id), 5000))) stop("BRIDGE_ERROR", "Onshape did not delete it");
     if (o?.test && !(await until(() => o.test(findFeature(id)), 5000))) stop("BRIDGE_ERROR", "Onshape did not apply it");
+    if (rolls && !(await until(() => n ? bar() === nodes().indexOf(findFeature(id)) + 1 : bar() >= nodes().length - 1, 8000))) stop("BRIDGE_ERROR", "vibeCAD could not confirm where the rollback bar is now");
     await settled();
-    const undo = a.action === "rename" ? { action: "rename", feature: id, name: old } : o?.undo ? { action: o.undo, feature: id } : a.action === "roll_to_here" ? { action: "roll_to_end" } : null;
+    const undo = rolls ? (!rolled ? { action: "roll_to_end" } : above ? { action: "roll_to_here", feature: above } : null) : a.action === "rename" ? { action: "rename", feature: id, name: old } : o?.undo ? { action: o.undo, feature: id } : null;
     return { applied: true, ...read.get_model(), ...(undo ? { undo: { tool: "organize_features", args: undo } } : { undo_note: "vibeCAD cannot revert this. The user can press Ctrl+Z." }) };
   };
 

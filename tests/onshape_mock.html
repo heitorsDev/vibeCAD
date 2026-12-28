@@ -10,10 +10,10 @@
 const subject=()=>{const f=new Set();return{subscribe(g){f.add(g);return{unsubscribe:()=>f.delete(g)}},fire(v){f.forEach(g=>g(v))}}};
 const $=s=>document.querySelector(s),el=h=>{const t=document.createElement('template');t.innerHTML=h.trim();return t.content.firstChild};
 window.mock={compileMs:300,failMates:false,mangle:false,trusted:true};
-document.addEventListener('mousedown',e=>{if(!e.isTrusted)mock.trusted=false},true);
+mock.pressed=0;document.addEventListener('mousedown',e=>{if(!e.isTrusted)mock.trusted=false;if(document.querySelector('#side,#pop,#bar,#tabs')&&e.target.closest('#side,#pop,#bar,#tabs'))mock.pressed++},true);
 const list={_listName:'selectionList',items:[],eventObservable:subject(),toArray(){return this.items},reset(x){this.items=x;this.eventObservable.fire()}};
 const changed=subject(),TABS=[{id:'a1',name:'Assembly 1',icon:'assembly'},{id:'f1',name:'Feature Studio 1',icon:'feature-studio-element'},{id:'c1',name:'Part Studio 1',icon:'partstudio'}];
-let open='a1',seq=3;
+let open=location.pathname.split('/e/')[1]||'a1',seq=3;
 // ---- assembly ----
 const mk=(id,name,part,at)=>({id,part,at,fixed:false,suppressed:false,hidden:false,attributes:{id,nodeId:id,name_:name,elementId:'c1',microversionId:'m9',documentId:'',hasRegenError:0,regenErrorMsg:'',isAssemblyRoot:false},
   get(k){return this.attributes[k]},getPartId(){return part},getOccurrencePath:()=>[id],getOccurrence:()=>({path:id}),getFixed(){return this.fixed},getIsSuppressed(){return this.suppressed},isHidden(){return this.hidden},isAssembly:()=>false,isPart:()=>true});
@@ -27,29 +27,51 @@ const viewer={getModelViewManagers:()=>({modelViewManagers:{a:null,b:{partStudio
 const assembly={isAssembly:()=>true,isPartStudio:()=>false,definition:{assembly:{nodeId:'ROOT'}},getNodeModelFromNodeId:id=>id==='ROOT'?root:inst.find(n=>n.id===id)??mates.find(m=>m.id===id),
   getAssemblyFeature:id=>mates.find(m=>m.id===id),nodesChangedSubject:changed,isOperationInProgressSubject:subject(),computedDataProcessedSubject:subject(),regenErrors:{errors:[]}};
 // ---- part studio ----
-const Pq=(id,expression)=>({parameterId:id,expression,getMessageName:()=>'bsedit.GBTMParameterQuantity'});
-const feats=new Map(),row=(id,name,type,depth)=>{const f={featureId:id,featureType:type,name,namespace:'',parameters:[Pq('depth',depth)]};feats.set(id,f);
-  return{attributes:{name},suppressed:false,get(k){return this.attributes[k]},getIsFeature:()=>true,getIsFolder:()=>false,getFeatureId:()=>id,getFeatureType:()=>type,getIsSuppressed(){return this.suppressed},isHidden:()=>false}};
-let nodes=[row('E1','Extrude 1','extrude','25 mm')],bar=0;mock.keys=[];
-const EXTRUDE={gbtSpec:{featureType:'extrude',parameters:[{parameterId:'depth',parameterName:'Depth',getMessageName:()=>'bsedit.GBTParameterSpecQuantity',ranges:[{units:'meter',minValue:1e-5,maxValue:500,defaultValue:.025}]}]},getDisplayName:()=>'Extrude',isFromStandardLibrary:()=>true,getNamespace:()=>''};
+// Features change through Onshape's own functions here. As in the real page: an open feature already shows its draft,
+// a cancel puts the old values back half a second later, an unknown option is ignored, and an accept with an
+// invalid value (here a depth of 7 mm) becomes a cancel.
+const G=(kind,id,v)=>({parameterId:id,...v,getMessageName:()=>'bsedit.GBTM'+kind});
+const PARTS=()=>[G('ParameterQuantity','depth',{expression:'25 mm'}),G('ParameterEnum','operation',{value:'NEW'}),G('ParameterBoolean','flip',{value:false}),G('ParameterString','note',{value:''}),G('ParameterQueryList','faces',{queries:[]})];
+const feats=new Map(),row=(id,name,type,parameters=PARTS())=>{const f={featureId:id,featureType:type,name,namespace:'',parameters};feats.set(id,f);
+  return{id,attributes:{name},suppressed:false,get(k){return this.attributes[k]},getIsFeature:()=>true,getIsFolder:()=>false,getFeatureId:()=>id,getNodeId:()=>'N'+id,getFeatureType:()=>type,getIsSuppressed(){return this.suppressed},isHidden:()=>false,
+    getSelection:()=>({selectionId:id,getDeterministicId:()=>'P'+id})}};
+let nodes=[row('E1','Extrude 1','extrude'),row('S1','Sketch 1','newSketch',[])],bar=2;mock.keys=[];
+addEventListener('keydown',e=>{if(open==='c1'&&!e.target.matches('input'))mock.keys.push((e.shiftKey?'shift+':'')+e.key)});
+const S=(id,name,kind,more={})=>({parameterId:id,parameterName:name,getMessageName:()=>'bsedit.GBTParameterSpec'+kind,...more});
+const extrude=ns=>({gbtSpec:{featureType:'extrude',namespace:ns,parameters:[S('depth','Depth','Quantity',{ranges:[{units:'meter',minValue:1e-5,maxValue:500,defaultValue:.025}]}),S('operation','Operation','Enum',{options:['NEW','ADD','BROKEN'],optionNames:['New','Add','Broken']}),
+  S('flip','Flip','Boolean'),S('note','Note','String'),S('faces','Faces','Query',{maxNumberOfPicks:0})]},getDisplayName:()=>ns?'My extrude':'Extrude',isFromStandardLibrary:()=>!ns,getNamespace:()=>ns});
+const EXTRUDE=extrude(''),MINE=extrude('e1::m1');
+let editor=null;
+const copyOf=f=>f.parameters.map(p=>({...p,...(p.queries?{queries:[...p.queries]}:{})}));
+const openFeature=(n,fresh)=>{const id=n.getFeatureId(),f=feats.get(id),old=copyOf(f),later=g=>setTimeout(()=>{g();changed.fire()},80);let focus=null,pending;
+  const P=key=>{const now=()=>f.parameters.find(p=>p.parameterId===key);if(!now())return null;const put=(k,v)=>later(()=>{now()[k]=v});
+    return{key,getIsReadOnly:()=>false,setQuantityExpression:v=>put('expression',v),setEnumValue:v=>{if(['NEW','ADD'].includes(v))put('value',v)},setStringValue:v=>put('value',v),setBooleanValue:v=>{pending=v},confirmEditing:()=>put('value',pending)}};
+  const bad=()=>/^13 /.test(f.parameters[0].expression);
+  const c={old,fresh,n,featureModel:{get:k=>k==='featureId'?id:k==='featureType'?f.featureType:k==='regenErrorMsg'?(bad()?'Extrude did not regenerate properly.':''):undefined,getParameter:P,getHasRegenError:bad},
+    isSketchFeatureController:()=>false,setSelectionFocusToParameter:p=>{focus=p.key},
+    chosen:items=>{const p=focus&&f.parameters.find(x=>x.parameterId===focus);if(p?.queries)later(()=>{p.queries=items.filter(s=>s.selectionId!=='JIC').map(s=>s.selectionId==='S1'?{featureId:'S1',deterministicIds:['REGION'],getMessageName:()=>'bsedit.GBTMIndividualSketchRegionQuery'}:{deterministicIds:[s.selectionId],getMessageName:()=>'bsedit.GBTMIndividualQuery'})})}};
+  setTimeout(()=>{editor=c;$('#pop').replaceChildren(el('<div class="feature-dialog-main"><span class="ns-dialog-title">Extrude</span></div>'))},150)};
+list.eventObservable.subscribe(()=>editor?.chosen?.(list.items));
+const featureList={getActiveFeatureController:()=>editor,
+  commitOrCancelAnyPendingEditsAndCloseFeatureDialog(how){const c=editor;if(!c)return;if(![0,1].includes(how))throw Error('bad code');editor=null;$('#pop').replaceChildren();const f=feats.get(c.n.getFeatureId());
+    if(how===0||/^7 /.test(f.parameters[0].expression))setTimeout(()=>{if(c.fresh){nodes=nodes.filter(x=>x!==c.n);feats.delete(c.n.getFeatureId());bar=nodes.length}else f.parameters=c.old;changed.fire()},500);else changed.fire()},
+  sendRenameMsg(m){if(m.nodeId!=='N'+m.featureId||m.elementId!=='c1')throw Error('bad rename');setTimeout(()=>{nodes.find(n=>n.id===m.featureId).attributes.name=m.newName;changed.fire()},60)},
+  onNodeDelete(ns){setTimeout(()=>{nodes=nodes.filter(n=>!ns.includes(n));ns.forEach(n=>feats.delete(n.getFeatureId()));bar=nodes.length;changed.fire()},100)},
+  onNodeSuppress(ids,on){setTimeout(()=>{nodes.filter(n=>ids.includes(n.getNodeId())).forEach(n=>n.suppressed=on);changed.fire()},100)},
+  contextMenuRollbackBarReorder(n){setTimeout(()=>{bar=n?nodes.indexOf(n)+1:nodes.length;changed.fire()},100)}};
+const COMMANDS={CREATE_FEATURE:'command:createFeature',OPEN_FEATURE_WITH_ID:'command:openFeatureWithId'};
+const trigger=(c,a,ns)=>{if(open!=='c1')throw Error('wrong tab');if(c===COMMANDS.OPEN_FEATURE_WITH_ID)return openFeature(nodes.find(n=>n.getFeatureId()===a),false);if(c!==COMMANDS.CREATE_FEATURE)throw Error('unknown command '+c);
+  mock.created=[a,ns];const n=row('E'+seq++,'Extrude '+(nodes.length+1),a);nodes.push(n);bar=nodes.length;openFeature(n,true)};
 const partBox={id:'JHD',name:'Part 1',isSolidBody:()=>true,bounds:{min:[0,0,0],max:[.02,.02,.025]}};
 const shown={bodyComponent:{idToMetaData:META,getBodyIds:()=>['JHD']},retrieveBodyMetaData:()=>partBox,getEntityBounds:studio.getEntityBounds};
-const drawFeatures=()=>{if(open!=='c1')return;$('#side').replaceChildren(...nodes.map(n=>el(`<div class="os-list-item" feature-id="${n.getFeatureId()}"><span class="os-list-item-name">${n.attributes.name}</span></div>`)))};
-const feature=(n,fresh)=>{const f=feats.get(n.getFeatureId()),old=f.parameters[0].expression,d=el(`<div feature-type="extrude"><div class="feature-dialog-main"><span class="ns-dialog-title">${n.attributes.name}</span><div data-automation="ok-button"></div><div data-automation="cancel-button"></div><div class="os-parameter-list-item" data-parameter-id="depth"><input class="os-param-number" value="${old}"></div></div></div>`);
-  const i=d.querySelector('input'),shut=()=>{d.remove();drawFeatures();changed.fire()};
-  i.onchange=()=>{f.parameters[0].expression=i.value;const bad=/^13 /.test(i.value),s=d.querySelector('.ns-dialog-title');s.classList.toggle('has-regen-error',bad);if(bad)s.dataset.bsOriginalTitle='Extrude did not regenerate properly.';changed.fire()};
-  d.querySelector('[data-automation=ok-button]').onclick=shut;d.querySelector('[data-automation=cancel-button]').onclick=()=>{f.parameters[0].expression=old;if(fresh){nodes=nodes.filter(x=>x!==n);feats.delete(n.getFeatureId())}shut()};$('#pop').replaceChildren(d)};
-$('#side').ondblclick=e=>{const n=nodes.find(x=>x.getFeatureId()===e.target.closest('[feature-id]')?.getAttribute('feature-id'));if(n&&open==='c1')feature(n)};
-addEventListener('keydown',e=>{if(open!=='c1')return;if(e.altKey&&e.code==='KeyC'){const b=el('<div><input class="os-search-box-input"><div class="command-search-list"><div class="tool-label" style="width:200px">Extrude</div></div></div>');b.querySelector('.tool-label').onclick=()=>{b.remove();const n=row('E'+seq++,'Extrude '+(nodes.length+1),'extrude','25 mm');nodes.push(n);feature(n,true)};$('#pop').replaceChildren(b);b.firstChild.focus()}else if(!e.target.matches('input'))mock.keys.push((e.shiftKey?'shift+':'')+e.key)});
-const other={isAssembly:()=>false,isPartStudio:()=>open==='c1',getNodes:()=>nodes,featureIdToFeature:feats,viewer:{getModelViewManagers:()=>({modelViewManagers:{a:{displayedPartStudio:shown}}})},
-  getNodeModelFromFeatureId:id=>nodes.find(n=>n.getFeatureId()===id),getRollbackBarNodeIndex:()=>nodes.length,computedDataProcessedSubject:changed,nodesChangedSubject:changed,isOperationInProgressSubject:subject(),regenErrors:{errors:[]}};
+const other={isAssembly:()=>false,isPartStudio:()=>open==='c1',getNodes:()=>[...nodes.slice(0,bar),{getRollbackBar:true},...nodes.slice(bar)],featureIdToFeature:feats,viewer:{getModelViewManagers:()=>({modelViewManagers:{a:{displayedPartStudio:shown}}})},
+  getNodeModelFromFeatureId:id=>nodes.find(n=>n.getFeatureId()===id),getRollbackBarNodeIndex:()=>bar,computedDataProcessedSubject:changed,nodesChangedSubject:changed,isOperationInProgressSubject:subject(),regenErrors:{errors:[]}};
 const drawList=()=>{$('#side').replaceChildren(...open!=='a1'?[]:[el(`<div class="os-list-item is-instance" data-id="ROOT"><span>Assembly 1</span></div>`),
   ...inst.map(n=>el(`<div class="os-list-item is-instance" data-id="${n.id}"><b class="os-list-item-inner"><i></i><span>${n.attributes.name_.replace('<','&lt;')}</span></b></div>`)),
   ...mates.map(m=>el(`<div class="os-list-item is-mate-item" data-id="${m.id}" feature-id="${m.id}" feature-type="mate"><span>${m.name_}</span></div>`))])};
-const redraw=()=>{drawList();drawFeatures();changed.fire()};
+const redraw=()=>{drawList();changed.fire()};
 const menu=(items,run)=>{const m=el('<div id="menu"></div>');for(const t of items){const i=el(`<div class="context-menu-item">${t}</div>`);i.onclick=()=>{m.remove();run(t)};m.append(i)}$('#pop').replaceChildren(m)};
-$('#side').oncontextmenu=e=>{e.preventDefault();if(open==='c1'){const n=nodes.find(x=>x.getFeatureId()===e.target.closest('[feature-id]').getAttribute('feature-id'));menu(['Edit…','Rename',n.suppressed?'Unsuppress':'Suppress','Delete'],t=>{
-    if(t==='Delete'){nodes=nodes.filter(x=>x!==n);feats.delete(n.getFeatureId())}else if(t==='Rename'){const s=$(`#side [feature-id="${n.getFeatureId()}"] .os-list-item-name`),i=el('<input>');i.value=n.attributes.name;s.replaceWith(i);i.focus();i.onkeydown=k=>{if(k.key==='Enter'){n.attributes.name=i.value;redraw()}};return}else n.suppressed=!n.suppressed;redraw()});return}
+$('#side').oncontextmenu=e=>{e.preventDefault();
   const id=e.target.closest('[data-id]').dataset.id,n=inst.find(x=>x.id===id);
   menu(n?['Hide other instances',n.hidden?'Show':'Hide',n.suppressed?'Unsuppress':'Suppress',n.fixed?'Unfix':'Fix','Delete']:['Rename','Delete'],t=>{
     if(t==='Delete'){inst=inst.filter(x=>x.id!==id);mates=mates.filter(x=>x.id!==id)}else if(/hide|show/i.test(t))n.hidden=!n.hidden;else if(/suppress/i.test(t))n.suppressed=!n.suppressed;else n.fixed=!n.fixed;redraw()})};
@@ -98,10 +120,10 @@ $('#tabs').oncontextmenu=e=>{e.preventDefault();const t=TABS.find(x=>x.id===e.ta
   if(a==='Rename'){const s=$(`#tabs [data-id="${t.id}"] .os-tab-name`),i=el('<input>');i.value=t.name;s.replaceWith(i);i.focus();i.onkeydown=k=>{if(k.key==='Enter'){t.name=i.value;draw()}}}})};
 document.body.append(el('<canvas width="300" height="200" tabindex="0" style="position:absolute;right:20px;top:360px"></canvas>'));
 document.body.append(el('<div class="is-button" style="position:absolute;right:0;top:300px" data-automation="content-pane-toggle-Extension-abc123" data-bs-original-title="Part Inserter">P</div>'));
-window.btTs={selectionMgr:{getAllSelectionLists:()=>[list],getElementModelForUsage:()=>open==='a1'?assembly:other},
+window.btTs={commands:COMMANDS,getCommandDispatcher:()=>({trigger}),selectionMgr:{getAllSelectionLists:()=>[list],getElementModelForUsage:()=>open==='a1'?assembly:other},
   selection:{createSelectionFromDeterministicId:(id,o)=>{const m=META[id];if(!m||open==='a1'&&!o)return null;return{selectionId:id,isFace:()=>true,[m.kind]:()=>true,getPlanarNormal:()=>[0,0,m.z?1:-1]}}},
-  elements:{featureSpecs:{FeatureSpecManager:{getSingleton:()=>({getFeatureSpecSetForCurrentElement:()=>({getSpecs:()=>open==='c1'?[EXTRUDE]:[SPEC]})})}}},
+  elements:{featureSpecs:{FeatureSpecManager:{getSingleton:()=>({getFeatureSpecSetForCurrentElement:()=>({getSpecs:()=>open==='c1'?[EXTRUDE,MINE]:[SPEC]})})}}},
   injector:{FeatureScriptNoticeService:{getIsNoticePaneOpen:()=>pane},ElementService:{getCurrentElementCollection:()=>TABS.map(t=>({attributes:{elementId:t.id,name:t.name},viewer:t.id==='c1'?viewer:undefined})),
-    getDocumentController:()=>({getActiveMateListController:()=>({getActiveFeatureController:()=>({implicitMateConnectorController:controller})})})}}};
+    getDocumentController:()=>({getActiveFeatureListController:()=>open==='c1'?featureList:null,getActiveMateListController:()=>({getActiveFeatureController:()=>({implicitMateConnectorController:controller})})})}}};
 draw();
 </script>

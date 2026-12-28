@@ -47,7 +47,6 @@
   };
   /// Every name in an existing sketch that can be constrained: entities and their end points.
   const entityIds = (f) => new Set(f.entities.flatMap((e) => [e.entityId, e.startPointId, e.endPointId, e.centerId, e.geometry?.xCenter !== undefined ? `${e.entityId}.center` : null].filter(Boolean)));
-  const constraintValue = (c) => (c.parameters ?? []).find((p) => p.expression !== undefined && !/^(local|external)/.test(p.parameterId));
 
   // A feature keeps the shape as it was first drawn. Where things are now is in Onshape's solution, by the same IDs.
   const solution = (n) => attempt(() => n.getComputedDataMsg().dragDisplayData.entityData) ?? {};
@@ -132,21 +131,11 @@
   plans.edit_sketch = sketchPlan;
 
   // ---- driving the open sketch ----
-  const command = (name, ...args) => {
-    const id = btTs.commands?.[name] ?? stop("BRIDGE_ERROR", `Onshape no longer has the command ${name}`);
-    btTs.getCommandDispatcher().trigger(id, ...args);
-  };
-  const features = () => attempt(() => btTs.injector.ElementService.getDocumentController().getActiveFeatureListController()) ?? stop("UNAVAILABLE", "The feature list has not loaded yet");
-  const openSketch = () => attempt(() => { const c = features().getActiveFeatureController(); return c.isSketchFeatureController() && c.viewer.getSketch() ? c : null; });
-  const CLOSE = { cancel: 0, accept: 1 }; // Onshape's own codes for how a dialog ends
-  async function closeSketch(how) {
-    if (!attempt(() => features().getActiveFeatureController())) return true;
+  const openSketch = () => attempt(() => { const c = openEditor(); return c.isSketchFeatureController() && c.viewer.getSketch() ? c : null; });
+  const closeSketch = (how) => {
     attempt(() => openSketch()?.clearSketchCreationController());
-    features().commitOrCancelAnyPendingEditsAndCloseFeatureDialog(CLOSE[how]);
-    const closed = await until(() => !features().getActiveFeatureController() && !dialog(), 5000);
-    await settled();
-    return !!closed;
-  }
+    return closeFeature(how);
+  };
 
   /// The open sketch as Onshape has it now, including what was just added.
   const live = (c) => c.featureModel.get("featureMsg");
@@ -265,10 +254,6 @@
     if (!(await until(() => same(constraintValue(get())?.expression, want.text), 6000))) stop("REGEN_ERROR", `Onshape did not accept ${want.text} for dimension ${id}`);
   }
 
-  /// Every feature and sketch value, to tell whether a cancel has put everything back. Onshape does that a moment later.
-  const stored = () => JSON.stringify([...model().featureIdToFeature].map(([id, f]) => [id, (f.entities ?? []).map((e) => [e.entityId, e.startParam, e.endParam, e.geometry?.pntX, e.geometry?.pntY, e.geometry?.xCenter, e.geometry?.yCenter, e.geometry?.radius]),
-    (f.constraints ?? []).map((k) => [k.entityId, constraintValue(k)?.expression])]));
-
   edits.edit_sketch = async (a) => {
     const plan = sketchPlan(a), { old, steps, rules, sizes, sets, gone } = plan, names = {}, made = { entities: [], constraints: [], dimensions: [] };
     const before = partNames().length, was = stored();
@@ -314,9 +299,7 @@
       ...sets.filter((s) => !same(constraintValue(f.constraints.find((k) => k.entityId === s.id) ?? {})?.expression, s.text)).map((s) => s.id)];
     let unnamed = null;
     if (!old && a.name) {
-      const n = findFeature(id);
-      attempt(() => features().sendRenameMsg({ isDefaultFeature: false, elementId: c.activeElementId, featureId: id, nodeId: n.getNodeId(), newName: a.name }));
-      if (!(await until(() => nodeName(findFeature(id)) === a.name, 4000))) unnamed = "Added, but Onshape did not store the name";
+      await act.renameFeature(id, a.name).catch((e) => { unnamed = `Added, but not renamed: ${e.message}`; });
     }
     const back = [...made.entities, ...made.constraints, ...made.dimensions.map((d) => d.id)];
     const undo = !old ? { undo: { tool: "organize_features", args: { action: "delete", feature: id } } }

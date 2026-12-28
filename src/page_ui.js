@@ -41,18 +41,6 @@
     return !dialog();
   };
 
-  async function openFeature(id) {
-    const n = findFeature(id);
-    selectionList().reset([]);
-    for (let i = 0; i < 3; i++) {
-      const row = document.querySelector(`.os-list-item[feature-id="${CSS.escape(n.getFeatureId())}"] .os-list-item-name`);
-      if (!row) stop("BRIDGE_ERROR", `${nodeName(n)} is not visible in the feature list. Is it inside a closed folder?`);
-      await click(row, { count: 2, what: nodeName(n) });
-      if (await until(() => dialog()?.querySelector("[data-parameter-id]"), 1800)) return n;
-    }
-    stop("BRIDGE_ERROR", `The dialog of ${nodeName(n)} did not open`);
-  }
-
   // What the open dialog shows now.
   const shown = {
     choice: (e) => e.querySelector(".option.os-active")?.dataset.enumParamValue ?? null,
@@ -135,35 +123,6 @@
     } finally { seen.end(); }
   }
 
-  /// Starts a feature from tool search, and checks that the right one opened.
-  async function startTool(spec) {
-    const name = spec.getDisplayName(), type = spec.gbtSpec.featureType, ns = spec.gbtSpec.namespace || "";
-    for (let pick = 0; pick < 5; pick++) {
-      selectionList().reset([]);
-      await press("c", 1);
-      const box = await until(() => { const e = document.activeElement; return e?.matches(".os-search-box-input") ? e : null; }, 2000);
-      if (!box) stop("BRIDGE_ERROR", "Tool search did not open");
-      await input({ k: "text", text: name });
-      const rows = await until(() => { const r = [...document.querySelectorAll(".command-search-list .tool-label")].filter((e) => visible(e) && e.innerText.trim() === name); return r.length ? r : null; }, 2500);
-      if (!rows?.[pick]) { await press("Escape"); stop("UNSUPPORTED", `Tool search does not offer "${name}" in this tab`); }
-      await click(rows[pick], { what: name });
-      if (!(await until(() => dialog()?.querySelector("[data-parameter-id]"), 5000))) stop("BRIDGE_ERROR", `The dialog of ${name} did not open`);
-      await wait(150);
-      const open = dialog().closest("[feature-type]")?.getAttribute("feature-type");
-      const draft = [...model().featureIdToFeature.values()].at(-1);
-      if (open === type && (!ns || !draft || draft.featureType !== type || (draft.namespace || "") === ns)) return;
-      await cancel();
-    }
-    stop("NOT_FOUND", `No tool named "${name}" matched the requested type`);
-  }
-
-  async function menu(id, item) {
-    const e = document.querySelector(`.os-list-item[feature-id="${CSS.escape(id)}"] .os-list-item-name`);
-    if (!e) stop("BRIDGE_ERROR", "That feature is not visible in the list. Is it inside a closed folder?");
-    selectionList().reset([]);
-    await click(e, { button: "right", what: "the feature" });
-    await choose(item);
-  }
   async function choose(item) {
     const find = () => [...document.querySelectorAll(".context-menu-item")].filter((x) => visible(x) && x.innerText.trim().replace(/…$/, "") === item);
     const found = await until(() => (find().length ? find() : null), 2000);
@@ -178,23 +137,7 @@
     await press("Escape");
     stop("BRIDGE_ERROR", `"${item}" does not fit in the window. Ask the user to make it larger.`);
   }
-  async function rename(id, name) {
-    await menu(id, "Rename");
-    const box = await until(() => { const e = document.activeElement; return e?.matches("input, textarea") ? e : null; }, 2000);
-    if (!box) stop("BRIDGE_ERROR", "The name could not be edited");
-    await press("a", 2);
-    await input({ k: "text", text: name });
-    await press("Enter");
-    if (!(await until(() => nodeName(findFeature(id)) === name, 4000))) stop("BRIDGE_ERROR", "Onshape did not store the new name");
-    await settled();
-  }
-
   // ---- the steps still done this way ----
-  act.changeFeature = async ({ id, rows, base, preview }) => { await openFeature(id); return fill(rows, base, preview); };
-  act.addFeature = async ({ spec, rows, base, preview }) => { await startTool(spec); return fill(rows, base, preview); };
-  act.renameFeature = rename;
-  act.organizeFeature = (action, id) => action === "roll_to_end" ? menu(featureNodes().at(-1).getFeatureId(), "Roll to end")
-    : menu(id, { suppress: "Suppress", unsuppress: "Unsuppress", delete: "Delete", roll_to_here: "Roll to here" }[action]);
   act.turnView = async (view, fit) => {
     attempt(() => document.activeElement.blur());
     document.querySelector("canvas")?.focus?.();

@@ -19,6 +19,7 @@ python3 tests/gate_e2e.py                            # approvals and undo
 python3 tests/session_e2e.py                         # sign-in survives restarts
 python3 tests/terminal_e2e.py                        # terminal, inline box and style, with a fake agent (add a folder for screenshots)
 python3 tests/tools_e2e.py                           # assembly, FeatureScript and tab tools, on a mock of Onshape
+python3 tests/features_e2e.py                        # feature edits and undo, on a stand-in for Onshape's feature functions
 python3 tests/sketch_e2e.py                          # edit_sketch, on a stand-in for Onshape's sketch functions
 ```
 
@@ -26,7 +27,7 @@ python3 tests/sketch_e2e.py                          # edit_sketch, on a stand-i
 
 ## Rules
 
-- **Context, not buttons.** No tool may click, type, open menus or fill in dialogs. Change the model by calling Onshape's own page functions with structured values, then verify by reading again. `edit_feature`, `add_feature`, `organize_features`, `render_view` and the pending edit tools still send input and are being converted: do not add to that.
+- **Context, not buttons.** No tool may click, type, open menus or fill in dialogs. Change the model by calling Onshape's own page functions with structured values, then verify by reading again. `render_view` and the pending assembly, FeatureScript and tab tools still send input, from `src/page_ui.js`, and are being converted: do not add to that.
 - Never invent a function name. Use only functions seen in the live page.
 - Only `src/adapter.js` (read-only context), `src/page.js` with `src/page_*.js` (tools) and `src/look.js` (colours and layout) may know Onshape's internals.
 - Never open visible windows for tests, and never raise the window: it takes the user's focus and pointer. Use `VIBECAD_HEADLESS=1`.

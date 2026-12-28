@@ -52,7 +52,7 @@ You ──► Chromium app window (dedicated profile) ── Onshape
 - **Never answers for you:** if the terminal shows a menu or a question, the box refuses to send, because Enter would choose an answer. This is recognised from the text on screen, so an unknown kind of question could be missed.
 - **Who can type:** only trusted keys and clicks in the header's isolated world. There is no socket command, MCP tool or page function for it. The page sees none of the keys. Control characters are removed from document names before they are pasted.
 - **Lifetime:** survives reloads, tab changes and Hide. Ends with End, or with vibeCAD.
-- **Open:** an agent edit uses real input in the page. If you type in the terminal during an edit, keys can land in Onshape's dialog.
+- **Open:** while an agent edits, Onshape has the feature open. If you type in Onshape at that moment, your keys can land in it.
 
 ### Style
 
@@ -232,7 +232,7 @@ vibeCAD returns a reference holding the ID plus a description: part, source feat
 | `highlight` | Selects geometry on screen so you can see what the agent means |
 | `ask_user_to_pick` | Waits for your selection and returns references |
 
-Edits accept `preview: true`: vibeCAD fills in the dialog, reports the result, then cancels.
+Edits accept `preview: true`: vibeCAD sets the values in the open feature, reports the result, then cancels.
 
 ## 8. How an edit runs
 
@@ -243,9 +243,14 @@ Edits accept `preview: true`: vibeCAD fills in the dialog, reports the result, t
 5. Wait for the rebuild. On an error, read it and cancel or undo the change.
 6. Re-read, compare and log.
 
-**Being converted.** The first version works another way: `edit_feature`, `add_feature` and `organize_features` drive Onshape's dialogs and menus with real input, `undo_change` runs those same tools, `render_view` turns the view with keys, and the assembly, FeatureScript and tab tools that change something click and type too. These break the first rule. Each step that applies a change is kept apart in the code, so it can be replaced by a function call once that function has been seen and tried in real Onshape. Statuses below that say "Tested" for an edit mean this first version. When all are converted, the code that sends input is deleted.
+**What works this way.** `edit_sketch`, `edit_feature`, `add_feature`, `organize_features` and undo. Opening, creating, setting numbers, options, checkboxes and geometry, accepting, cancelling, renaming and deleting were **run in real Onshape** one call at a time. Not run there yet: `edit_feature`, `add_feature` and `organize_features` as whole tools in this form, text values, custom features, suppressing, and the rollback bar. Statuses below that say "Tested" for a feature type mean an earlier version that worked the dialogs.
+
+**Still to convert.** `render_view` turns the view with keys, and the assembly, FeatureScript and tab tools that change something click and type. That code is kept apart in `page_ui.js`. When it is all replaced, the code that sends input is deleted.
 
 Details that matter:
+- While a feature is open, the model already shows the new values. After a cancel, Onshape puts the old ones back about half a second later. vibeCAD compares every feature with a copy from before, and says so if it cannot confirm that all is back.
+- Onshape ignores an option it does not know, and turns an accept into a cancel when a value is invalid, both without an error. So each value is read back after setting it, and again after accepting.
+- An answer brings the page's state with it, so its revision already counts what the tool changed.
 - For existing features, undo restores recorded values. It never sends a blind `Ctrl+Z`, which could revert your work.
 
 ## 9. Coverage

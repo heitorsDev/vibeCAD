@@ -490,10 +490,13 @@ mod tests {
     #[test]
     fn tools_do_not_click_or_type() {
         let calls = ["press(", "click(", "input(", "choose(", "menu(", "dispatchEvent", "execCommand", "__osbInput", ".focus("];
-        for (file, text) in [("page.js", include_str!("page.js")), ("page_assembly.js", include_str!("page_assembly.js")), ("page_tabs.js", include_str!("page_tabs.js"))] {
+        for (file, text) in [("page.js", include_str!("page.js")), ("page_assembly.js", include_str!("page_assembly.js")), ("page_tabs.js", include_str!("page_tabs.js")),
+            ("page_features.js", include_str!("page_features.js")), ("page_sketch.js", include_str!("page_sketch.js"))] {
             for (n, line) in text.lines().enumerate() {
                 let code = line.split(" // ").next().unwrap();
-                assert!(calls.iter().all(|c| !code.contains(c)), "{file}:{} works the interface: {}", n + 1, line.trim());
+                // A whole name, so that onNodeSuppress( is not taken for press(.
+                let whole = |c: &str, at: usize| !c.starts_with(char::is_alphabetic) || !code[..at].ends_with(char::is_alphanumeric);
+                assert!(calls.iter().all(|c| !code.match_indices(c).any(|(at, _)| whole(c, at))), "{file}:{} works the interface: {}", n + 1, line.trim());
             }
         }
     }
