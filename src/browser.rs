@@ -127,6 +127,14 @@ fn keep_session(profile: &Path) -> std::io::Result<()> {
     std::fs::rename(new, file)
 }
 
+/// Opens one more window in the browser that is already running, so all windows share one sign-in.
+pub fn open_window(profile: &Path, url: &str) -> std::io::Result<()> {
+    let program = std::env::var("ONSHAPE_BRIDGE_CHROMIUM").unwrap_or_else(|_| "chromium".into());
+    let mut cmd = Command::new(program);
+    cmd.arg(format!("--user-data-dir={}", profile.display())).arg(format!("--app={url}"));
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|_| ())
+}
+
 pub fn launch(profile: &Path, url: &str) -> std::io::Result<(Child, Pipe, Messages)> {
     keep_session(profile)?;
     let (child_in, ours_out) = pipe()?;
@@ -146,6 +154,8 @@ pub fn launch(profile: &Path, url: &str) -> std::io::Result<(Child, Pipe, Messag
             "--disable-background-timer-throttling",
             "--disable-backgrounding-occluded-windows",
             "--disable-renderer-backgrounding",
+            // Otherwise Wayland stops drawing a hidden window, and it then ignores all input.
+            "--disable-frame-rate-limit",
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
