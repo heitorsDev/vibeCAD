@@ -85,6 +85,17 @@ const STYLE = [
   ["Onshape", [["onshape_style", "Match this style"], ["onshape_opacity", "Tint", 0, 100, "%"], ["onshape_font", "Monospace font"]]],
   ["Layout", [["radius", "Corners", 0, 28, "px"], ["gap", "Gap", 0, 32, "px"], ["terminal_width", "Terminal width", 280, 1200, "px"], ["font_size", "Terminal text", 9, 22, "px"]]],
 ];
+// Saturation is that of the wallpaper: 0 leaves the glass without a colour of its own.
+const PRESETS = [
+  ["Ember", { accent: "#ff8a1f", background: "#0e0d0c", text: "#ece6df", saturation: 120 }],
+  ["Unimate", { accent: "#a24bff", background: "#050505", text: "#ffffff", saturation: 0 }],
+  ["Ocean", { accent: "#3ea6ff", background: "#0a0f16", text: "#dfe9f3", saturation: 80 }],
+  ["Jade", { accent: "#35c98f", background: "#0b120f", text: "#dce8dd", saturation: 120 }],
+  ["Rose", { accent: "#ff5f8f", background: "#120b0e", text: "#f4e4ea", saturation: 70 }],
+  ["Gold", { accent: "#f2b632", background: "#12100a", text: "#f1ead7", saturation: 90 }],
+  ["Crimson", { accent: "#ff4b3e", background: "#0f0a0a", text: "#f0e2e0", saturation: 40 }],
+  ["Mono", { accent: "#d6d6d6", background: "#0b0b0b", text: "#ededed", saturation: 0 }],
+];
 let saving = 0, unsaved = {};
 function restyle(change) {
   Object.assign(unsaved, change);
@@ -116,8 +127,14 @@ function drawStyle() {
     });
     return make("label", { className: "set" }, make("span", { textContent: name }), input, shown);
   };
+  const presets = PRESETS.map(([name, colours]) => {
+    const b = button(name, () => { panelText = ""; restyle(colours); drawStyle(); }, "preset");
+    b.prepend(...["background", "accent", "text"].map((k) => { const dot = make("i"); dot.style.background = colours[k]; return dot; }));
+    b.setAttribute("aria-pressed", String(Object.entries(colours).every(([k, v]) => s[k] === v)));
+    return b;
+  });
   const reset = button("Reset", () => { unsaved = {}; clearTimeout(saving); panelText = ""; send({ do: "style", reset: true }); });
-  panel.replaceChildren(...STYLE.flatMap(([title, rows]) => [make("h3", { textContent: title }), ...rows.map(row)]), make("div", { className: "row end" }, reset));
+  panel.replaceChildren(make("h3", { textContent: "Presets" }), make("div", { className: "row presets" }, ...presets), ...STYLE.flatMap(([title, rows]) => [make("h3", { textContent: title }), ...rows.map(row)]), make("div", { className: "row end" }, reset));
 }
 
 const css = make("style", { textContent: `${TUI}
@@ -128,6 +145,8 @@ const css = make("style", { textContent: `${TUI}
   input[type=text]{width:100%;margin-bottom:10px;padding:6px 8px;font:inherit;color:inherit;background:var(--soft);border:1px solid var(--line);border-radius:6px}
   .set{display:grid;grid-template-columns:140px 1fr 62px;gap:10px;align-items:center;height:26px} .set output{text-align:right;color:var(--dim)} .set input{accent-color:var(--a);width:100%;margin:0}
   .set input[type=checkbox]{width:15px;height:15px} .set input[type=color]{height:18px;width:44px;padding:0;border:1px solid var(--line);border-radius:4px;background:none}
+  .presets{display:grid;grid-template-columns:repeat(4,1fr)} .preset{display:flex;align-items:center;padding:5px 7px;font-size:11.5px} .preset i{width:8px;height:12px;flex:none} .preset i:first-child{border-radius:3px 0 0 3px;box-shadow:inset 0 0 0 1px #fff3} .preset i:nth-child(3){border-radius:0 3px 3px 0;margin-right:6px}
+  .preset[aria-pressed=true]{border-color:var(--a)!important;background:var(--soft)}
   .detail{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.4;color:var(--dim);padding:0 8px}
   .slot{display:flex;gap:4px} .read{color:var(--dim);white-space:nowrap;padding-right:6px} strong{font-weight:600;text-transform:lowercase}
   .switch{flex:none;width:auto;padding:4px 6px;color:var(--dim);font-size:15px;line-height:1} .knob::before{content:"○"} .on .knob::before{content:"●";color:var(--a)}

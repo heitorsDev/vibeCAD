@@ -135,7 +135,14 @@ try:
     on(gap, "this.focus()"); [key("ArrowRight", "ArrowRight", 39) for _ in range(4)]
     until(lambda: right(".os-content-container") == 12, "a slider moves the layout at once")
     until(lambda: json.loads(pathlib.Path(f"{T}/cfg/style.json").read_text())["gap"] == 12, "the style is saved"); ok("the Style panel changes and saves settings")
+    click("Unimate"); until(lambda: json.loads(pathlib.Path(f"{T}/cfg/style.json").read_text())["accent"] == "#a24bff", "preset is saved")
+    assert page("getComputedStyle(document.documentElement).backgroundColor") == "rgb(5, 5, 5)"; ok("a preset changes the colours")
     click("Reset"); until(lambda: right(".os-content-container") == 8, "reset"); click("Style"); ok("reset")
+
+    page("document.body.dataset.osTheme='light'"); until(lambda: page("document.body.dataset.osTheme") == "dark", "matched"); page("document.body.dataset.osTheme='dark'"); time.sleep(0.2)
+    click("Style"); until(lambda: find("set"), "style panel"); match = [n for n in tree() if n["localName"] == "input" and attrs(n).get("type") == "checkbox"][1]
+    on(match, "this.focus()"); key(" ", "Space", 32, text=" "); time.sleep(0.4); assert page("document.body.dataset.osTheme") == "dark"
+    page("document.body.dataset.osTheme='light'"); time.sleep(0.2); assert page("document.body.dataset.osTheme") == "light"; click("Reset"); click("Style"); ok("turning matching off gives Onshape its own theme back")
 
     # ---- the terminal
     click("Agent"); until(lambda: shown(find("side")), "terminal opens")

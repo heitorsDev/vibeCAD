@@ -27,6 +27,7 @@ const look = (() => {
       nav.navbar.fixed-top{top:${HEIGHT}px!important;left:${s.gap}px!important;right:${right}!important;width:auto!important;border-radius:${s.radius}px ${s.radius}px 0 0!important;overflow:visible}
       .os-content-container{top:${HEIGHT + 40}px!important;left:${s.gap}px!important;right:${right}!important;bottom:${s.gap}px!important;width:auto!important;max-width:none!important;height:auto!important;
         border-radius:0 0 ${s.radius}px ${s.radius}px!important;overflow:hidden!important}
+      .os-items-footer{left:${s.gap}px!important;right:${right}!important;bottom:${s.gap}px!important;width:auto!important;border-radius:0 0 ${s.radius}px ${s.radius}px;overflow:hidden}
       html:has(nav.navbar.fixed-top)::after{content:"";position:fixed;top:${HEIGHT}px;left:${s.gap}px;right:${right};bottom:${s.gap}px;pointer-events:none;z-index:2147483000;border:1px solid color-mix(in srgb,${s.accent} 30%,transparent);border-radius:${s.radius}px}
       ${s.glass ? `html::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:${veil(s.glass_opacity)}}` : ""}
       ${s.onshape_style ? `nav.navbar.fixed-top,.os-content-container{background:${veil(s.glass ? s.onshape_opacity : 100)}!important}` : ""}`);
@@ -93,24 +94,38 @@ const look = (() => {
     // Plain values, because Onshape's 3D code reads some of these and does not know color-mix().
     const mix = (x, y, percent) => parse(x).slice(0, 3).map((v, i) => (v * percent + parse(y)[i] * (100 - percent)) / 100);
     let c;
-    const line = /outline|border|divider/.test(name) && l > 0.4;
-    if (sat < 0.14 && line) c = mix(s.text, s.background, 28);
-    else if (sat < 0.14 || (hue > 195 && hue < 250 && l < 0.2)) c = mix(s.text, s.background, Math.max(0, Math.min(1, (l - 0.17) / 0.8)) * 100 + (l > 0.13 && l < 0.4 ? 5 : 0));
+    if (sat < 0.14 || (hue > 195 && hue < 250 && l < 0.2)) c = mix(s.text, s.background, Math.max(0, Math.min(1, (l - 0.17) / 0.8)) * 100 + (l > 0.13 && l < 0.4 ? 5 : 0));
     else if (hue > 180 && hue < 255) {
       const filled = /fill|background|hover|active|selected/.test(name);
       c = l > 0.72 ? mix(s.accent, s.text, 45) : l < 0.32 ? mix(s.accent, s.background, 34) : mix(s.accent, "#000", filled ? 62 : 100);
     } else return null;
     return `#${[...c, ...(a < 1 ? [a] : [])].map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, "0")).join("")}`;
   }
+  // The theme Onshape itself chose, which can change after loading. It comes back when matching is turned off.
+  let theirs = null, watching = null, watcher = null;
+  function setTheme(body, name) {
+    if (!name || body.dataset.osTheme === name) return;
+    body.dataset.osTheme = name;
+    watcher.takeRecords(); // our own change is not theirs
+  }
+  function follow(body) {
+    if (watching === body) return;
+    watching = body;
+    theirs = body.dataset.osTheme ?? null;
+    watcher?.disconnect();
+    watcher = new MutationObserver(() => { theirs = body.dataset.osTheme ?? null; onshape(); });
+    watcher.observe(body, { attributes: true, attributeFilter: ["data-os-theme"] });
+  }
   function onshape() {
     const body = document.body;
     if (!body) return;
+    follow(body);
     if (!style.onshape_style) {
       put(theme, "");
-      if (body.dataset.osbTheme !== undefined) { body.dataset.osTheme = body.dataset.osbTheme; delete body.dataset.osbTheme; }
+      setTheme(body, theirs);
       return;
     }
-    if (body.dataset.osTheme && body.dataset.osTheme !== "dark") { body.dataset.osbTheme = body.dataset.osTheme; body.dataset.osTheme = "dark"; }
+    if (theirs) setTheme(body, "dark");
     tokens ??= readTokens();
     if (!tokens) return;
     const s = style, soft = (n) => `color-mix(in srgb, ${s.accent} ${n}%, transparent)`;
@@ -123,6 +138,8 @@ const look = (() => {
       .content-pane-folder :is(.os-search-box-container,.os-search-box-input),.command-search-trigger{background:${soft(7)}!important;border-radius:6px!important}
       .os-tab-bar-tab{background:transparent!important}
       .os-tab-bar-tab.active{background:${soft(16)}!important;border-color:${s.accent}!important;box-shadow:inset 0 -2px ${s.accent}!important}
+      .context-menu-item,.context-menu *,.dropdown-divider{border-color:${soft(22)}!important}
+      .ace_editor,.ace_gutter,.ace_scroller{background:transparent!important} .ace_editor .ace_gutter-active-line,.ace_editor .ace_active-line{background:${soft(9)}!important}
       ::selection{background:${soft(45)}} *{scrollbar-color:${soft(45)} transparent}
       :is(.dropdown-menu,.context-menu,.ns-dialog,.modal-content,.popover){border-radius:${Math.min(10, s.radius)}px!important;border-color:${soft(35)}!important}
       ${font}`);
