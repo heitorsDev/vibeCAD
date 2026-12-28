@@ -15,7 +15,12 @@ Exec=$HOME/.local/bin/vibecad start
 Icon=vibecad
 Categories=Graphics;Engineering;
 D
-claude plugin marketplace add "$PWD" 2>/dev/null || claude plugin marketplace update vibecad
+# The plugin runs from its own copy, so work in this folder never changes the installed one.
+copy="$HOME/.local/share/vibecad-plugin"
+mkdir -p "$copy"
+rm -rf "$copy/.claude-plugin" "$copy/plugin"
+cp -r .claude-plugin plugin "$copy/"
+claude plugin marketplace add "$copy" 2>/dev/null || claude plugin marketplace update vibecad
 claude plugin install vibecad@vibecad --scope user
 
 # Left over from the old name. Settings and the sign-in move when vibeCAD first starts.
