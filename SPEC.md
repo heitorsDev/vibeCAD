@@ -34,27 +34,30 @@ You ──► Chromium app window (dedicated profile) ── Onshape
 - **Page adapter:** a small injected script. It is the only code that knows Onshape's internals.
 - **Daemon:** owns state, edits, verification and the change log. All agents share it, and edits run one at a time.
 - **Header (built):** a bar above Onshape with the on/off switch, what agents can see, when an agent last read it, Documents and Reload. Off stops all reading and is remembered between runs. It runs isolated from Onshape's scripts, and only real clicks count. If a network change leaves a white page, it reloads automatically, up to 5 times in 2 minutes.
-- **Side copilot (built):** a chat panel on the right that runs Claude Code or Codex, and a box to ask about the selection in place. See "Side copilot" below.
-- **Rest of the side panel (later):** selection chips, change log, settings.
+- **Agent terminal (built):** the real Claude Code or Codex terminal on the right, and a box to ask about the selection in place. See "Agent terminal" below.
+- **Style (built):** wallpaper glass, Onshape as an inset card, and Onshape recoloured to match. See "Style" below.
+- **Activity (built):** how edits run, the permission rules, and the log of changes by agents.
 - **Plugin:** a Claude Code plugin with the MCP connection, prompt hook and skill, installed at user scope.
 
-### Side copilot
+### Agent terminal
 
-`src/copilot.rs` owns the conversation and the process, `src/harness.rs` has one adapter per harness, and `src/copilot.js` only draws. Only one turn runs at a time. The conversation survives reloads and tab changes, and ends when the bridge closes.
+`src/terminal.rs` runs the program in a pseudo-terminal, and `src/terminal.js` shows it with xterm.js (`vendor/xterm`, MIT). It is the ordinary program, with your settings, sign-in, tools and permission prompts.
 
-- **Panel:** the "Agent" button opens it. It narrows Onshape's two fixed containers instead of covering them.
-- **In place:** `Ctrl+I`, or "Ask" in the header when something is selected, opens a small box near the pointer. The daemon captures the selection when the box opens and sends that capture, with each item's ID, whatever is selected later. `Ctrl+I` is in neither Onshape's published shortcut list nor Chromium's on Linux, and it is ignored while you type in an Onshape field.
-- **Context:** each message shows exactly what was sent with it. With the bridge off, nothing is.
-- **Limits:** the agent gets the bridge's MCP tools and nothing else, and runs in an empty folder without your hooks, plugins, project files or other MCP servers. It uses your existing sign-in, which the bridge never reads. If a harness reports or uses any other tool, it is killed and blocked until the bridge restarts.
-- **Who can start it:** only trusted clicks and keys in the header's isolated world. There is no socket command, MCP tool or page function for it.
-- **Ending:** Stop ends the harness and its children, by force after 2 seconds. Closing or killing the bridge ends it too.
+- **Tools:** Claude Code gets the bridge through the plugin, or through `--mcp-config` if the plugin is missing. Codex gets it through `-c mcp_servers.onshape…`. Onshape edits still go through the bridge's own approval.
+- **Folder:** `workspace` in the bridge's data folder, or `folder` in `style.json`.
+- **In place:** `Ctrl+I`, or "Ask" in the header when something is selected, opens a small box near the pointer. The selection is captured when the box opens. The prompt and that capture are pasted into the terminal and sent. If no agent runs, one starts with the prompt.
+- **Never answers for you:** if the terminal shows a menu or a question, the box refuses to send, because Enter would choose an answer. This is recognised from the text on screen, so an unknown kind of question could be missed.
+- **Who can type:** only trusted keys and clicks in the header's isolated world. There is no socket command, MCP tool or page function for it. The page sees none of the keys. Control characters are removed from document names before they are pasted.
+- **Lifetime:** survives reloads, tab changes and Hide. Ends with End, or with the bridge.
+- **Open:** an agent edit uses real input in the page. If you type in the terminal during an edit, keys can land in Onshape's dialog.
 
-| Harness | How it is limited | Left over |
-|---|---|---|
-| Claude Code | `--tools ""`, `--strict-mcp-config`, `--setting-sources ""`, `--permission-mode dontAsk`, `--permission-prompts none`, allow rule for the bridge's server only | Nothing |
-| Codex | `--ignore-user-config`, `--ignore-rules`, every feature switch off, `--sandbox read-only`, approvals `never`, web search off, `--strict-config` | Its file edit tool has no switch, but the sandbox refuses every write. Its planning tool and JavaScript runner have no file or network access |
+### Style
 
-Codex sends each message whole, so its text appears one message at a time. It also refuses bridge tools not marked read-only until `default_tools_approval_mode` is set for the bridge's server: decide this once the permission gate is connected.
+`src/style.rs` keeps the settings in `~/.config/onshape-bridge/style.json`, and `src/look.js` applies them. The Style panel changes them: presets, colours, tint, blur, corners, gap, terminal size, and whether Onshape matches.
+
+- **Glass:** Chromium always paints a solid window on Wayland, so real see-through is not possible. The wallpaper is drawn blurred behind the page, in the same place. It is found for Omarchy, or set with `wallpaper` in `style.json`. The window's place comes from Hyprland; elsewhere the picture fills the window. Other windows behind it do not show.
+- **Onshape's colours:** its dark theme is a list of named colours. Greys follow the background and text, blues become the accent, and red, green, yellow and the drawing's own colours stay.
+- **Focus:** the bridge never raises its window. An approval shows a desktop notification.
 
 ### Access rules
 

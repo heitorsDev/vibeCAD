@@ -1,6 +1,6 @@
 # Onshape Bridge
 
-Gives coding agents live context from Onshape, and later editing tools. Read `SPEC.md` before changing behaviour.
+Gives coding agents live context from Onshape, and tools to edit the model with approval. Read `SPEC.md` before changing behaviour.
 
 ## Commits and pushes
 
@@ -15,15 +15,18 @@ Gives coding agents live context from Onshape, and later editing tools. Read `SP
 ```bash
 cargo test
 cargo build --release && python3 tests/mock_e2e.py   # real headless Chromium, mock Onshape page
-python3 tests/copilot_e2e.py                         # side copilot, with a fake harness (add a folder for screenshots)
+python3 tests/gate_e2e.py                            # approvals and undo
+python3 tests/session_e2e.py                         # sign-in survives restarts
+python3 tests/terminal_e2e.py                        # terminal, inline box and style, with a fake agent (add a folder for screenshots)
 ```
 
 `./install.sh` installs the binary, launcher entry and Claude Code plugin. A running window keeps the old version until it is reopened.
 
 ## Rules
 
-- Only `src/adapter.js` may know Onshape's internals. It is read-only.
+- Only `src/adapter.js` (read-only context), `src/page.js` (tools) and `src/look.js` (colours and layout) may know Onshape's internals.
+- Never open visible windows for tests, and never raise the window: it takes the user's focus and pointer. Use `ONSHAPE_BRIDGE_HEADLESS=1`.
 - Never guess: anything the bridge cannot read is reported as unknown.
 - Never read cookies, tokens or sign-in pages.
 - Test live changes only in the Onshape document `throwaway`.
-- The side copilot's agent gets the bridge's tools and no others. Never add a flag that skips permissions or approvals.
+- Never answer an agent's or Onshape's permission question for the user, and never add a flag that skips approvals.
