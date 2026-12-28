@@ -251,6 +251,7 @@ Details that matter:
 - While a feature is open, the model already shows the new values. After a cancel, Onshape puts the old ones back about half a second later. vibeCAD compares every feature with a copy from before, and says so if it cannot confirm that all is back.
 - Onshape ignores an option it does not know, and turns an accept into a cancel when a value is invalid, both without an error. So each value is read back after setting it, and again after accepting.
 - An answer brings the page's state with it, so its revision already counts what the tool changed.
+- A sketch chosen as faces is stored as a query for the regions of that sketch. vibeCAD compares the sketch, not the IDs of the regions.
 - For existing features, undo restores recorded values. It never sends a blind `Ctrl+Z`, which could revert your work.
 
 ## 9. Coverage

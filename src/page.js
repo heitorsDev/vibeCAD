@@ -451,7 +451,21 @@
     return (n && attempt(() => n.getSelection(model().viewer).getDeterministicId())) || x;
   };
   const sameValue = (p, a, b) => paramKind(p) === "geometry" ? JSON.stringify([...(a ?? [])].sort()) === JSON.stringify([...(b ?? [])].sort()) : String(a ?? "").replace(/\s+/g, " ") === String(b ?? "").replace(/\s+/g, " ");
-  const plain = (p) => (p?.queries ? p.queries.flatMap((q) => q.deterministicIds?.length ? [...q.deterministicIds] : [q.featureId || null]) : p ? value(p, false) : null);
+  // A sketch chosen as faces is stored as "the regions of that sketch". The IDs in it are the regions'.
+  const plain = (p) => (p?.queries ? p.queries.flatMap((q) => q.featureId && q.filterInnerLoops !== undefined ? [q.featureId] : q.deterministicIds?.length ? [...q.deterministicIds] : [q.featureId || null]) : p ? value(p, false) : null);
+  // A feature in the list has a feature ID and the ID of its selection. Compare by the first.
+  const owner = (id) => metadata()[id] ? id : attempt(() => nodes().find((x) => x.getFeatureId?.() === id || attempt(() => x.getSelection(model().viewer).getDeterministicId()) === id).getFeatureId()) ?? id;
+  /// Whether Onshape holds what was asked for.
+  function holds(p, now, want) {
+    if (paramKind(p) !== "geometry") return sameValue(p, plain(now) ?? (paramKind(p) === "boolean" ? false : null), want);
+    const wanted = new Set(want.map(owner)), found = new Set();
+    const meant = (q) => {
+      const ids = wanted.has(q.featureId) ? [q.featureId] : (q.deterministicIds ?? []).map(owner);
+      ids.forEach((i) => found.add(i));
+      return ids.length > 0 && ids.every((i) => wanted.has(i));
+    };
+    return (now?.queries ?? []).every(meant) && found.size === wanted.size;
+  }
   const label = (v) => Array.isArray(v) ? (v.length ? v.map((i) => { const e = attempt(() => entity(i)); return e?.kind ? `${e.shape ?? ""} ${e.kind} ${i}`.trim() : planeName(i)?.name ?? featureName(i) ?? i ?? "geometry without a name"; }).join(", ") : "nothing") : v === null || v === undefined ? "default" : String(v);
 
   function checkAll(spec, wanted, base) {
@@ -480,8 +494,8 @@
       const p = spec.gbtSpec.parameters.find((x) => x.parameterId === k);
       if (!sameValue(p, plain(f.parameters.find((x) => x.parameterId === k)), v)) stop("STALE_STATE", `${k} was changed since, so it was not reverted`);
     }
-    const rows = checkAll(spec, parameters, values(f)).map((x) => ({ ...x, from: plain(f.parameters.find((y) => y.parameterId === x.p.parameterId)) ?? plain(x.p.defaultValue) }))
-      .filter((x) => !sameValue(x.p, x.from, x.v));
+    const rows = checkAll(spec, parameters, values(f)).map((x) => { const now = f.parameters.find((y) => y.parameterId === x.p.parameterId); return { ...x, now, from: plain(now) ?? plain(x.p.defaultValue) }; })
+      .filter((x) => !(x.now?.queries ? holds(x.p, x.now, x.v) : sameValue(x.p, x.from, x.v)));
     if (!rows.length) stop("INVALID_PARAMETER", "Every value is already as requested");
     return { ...where(), subjects: rows.map((x) => `${f.featureType}.${x.p.parameterId}`), affects: partNames(),
       changes: rows.map((x) => ({ what: `${nodeName(n)}: ${x.p.parameterName}`, from: label(x.from), to: label(x.v) })), rows, f, n };

@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Feature edits end to end: real Chromium, the real gate and page code, against a stand-in for Onshape's own feature
 functions. It cannot show that Onshape itself behaves like the stand-in."""
-import http.server, json, os, pathlib, subprocess, tempfile, threading, time
+import http.server, json, os, pathlib, subprocess, sys, tempfile, threading, time
+if len(sys.argv) == 1:  # both halves at once, each with its own window
+    halves = [subprocess.Popen([sys.executable, __file__, x]) for x in ("values", "turns")]
+    sys.exit(max(abs(h.wait()) for h in halves))
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BIN, PAGE = ROOT / "target/release/vibecad", (ROOT / "tests/onshape_mock.html").read_bytes()
 class H(http.server.BaseHTTPRequestHandler):
@@ -46,29 +49,40 @@ try:
     names = lambda: [f["name"] for f in tool("get_model")["features"]]
     assert names() == ["Extrude 1", "Sketch 1"] and m["parts"][0]["name"] == "Part 1" and m["rolled_back_to_end"], m
     now = lambda key="depth", f="Extrude 1": next(p["value"] for p in tool("get_feature", feature=f)["parameters"] if p["id"] == key)
-    r = edit("edit_feature", answer=None, preview=True, feature="Extrude 1", parameters={"depth": "30 mm"}); assert r["applied"] is False and r["preview"]["parts"] and now() == "25 mm", r; ok("a feature preview is cancelled, and the old value is back before the answer")
-    r = edit("edit_feature", feature="Extrude 1", parameters={"depth": "13 mm"}); assert code(r) == "REGEN_ERROR" and "did not regenerate" in r["error"]["message"] and "could not confirm" not in r["error"]["message"] and now() == "25 mm", r; ok("a change that fails to build is cancelled")
-    r = edit("edit_feature", feature="Extrude 1", parameters={"depth": "7 mm"}); assert code(r) == "REGEN_ERROR" and "without keeping" in r["error"]["message"] and now() == "25 mm", r; ok("an accept that Onshape turns into a cancel is noticed")
-    r = edit("edit_feature", feature="Extrude 1", parameters={"operation": "BROKEN", "depth": "30 mm"}); assert code(r) == "INVALID_PARAMETER" and "operation" in r["error"]["message"] and r["error"]["stored"] == "NEW" and now() == "25 mm", r; ok("an option that Onshape ignores is noticed, and nothing else is kept")
-    r = edit("edit_feature", feature="Extrude 1", parameters={"faces": ["JIK", "JIC"]}); assert code(r) == "INVALID_PARAMETER" and now("faces") == [], r; ok("geometry that Onshape does not take is noticed")
-    r = edit("edit_feature", feature="Extrude 1", parameters={"depth": "30 mm", "operation": "ADD", "flip": True, "note": "hi", "faces": ["JIK"]})
-    assert r["ok"] and "warning" not in r and r["after"] == {"depth": "30 mm", "operation": "ADD", "flip": True, "note": "hi", "faces": ["JIK"]}, r; ok("every kind of value in one edit")
-    one = edit("edit_feature", feature="Extrude 1", parameters={"faces": ["JIL"]}); assert one["ok"] and one["after"] == {"faces": ["JIL"]}, one; ok("one face replaced by another")
-    u = edit("undo_change", change_id=one["change_id"]); assert u["ok"] and now("faces")[0]["ids"] == ["JIK"], u
-    u = edit("undo_change", change_id=r["change_id"]); assert u["ok"] and [now(k) for k in ("depth", "operation", "flip", "note", "faces")] == ["25 mm", "NEW", False, "", []], u; ok("undo restores every value")
-    r = edit("add_feature", answer=None, preview=True, type="extrude", parameters={"depth": "8 mm"}); assert r["applied"] is False and names() == ["Extrude 1", "Sketch 1"], r; ok("a cancelled new feature leaves nothing")
-    r = edit("add_feature", type="extrude", parameters={"depth": "8 mm", "faces": ["Sketch 1"]}, name="Boss"); assert r["ok"] and r["name"] == "Boss" and "warning" not in r and now(f="Boss") == "8 mm" and js("mock.created") == ["extrude", ""], r; boss = r
-    s = edit("organize_features", action="suppress", feature="Boss"); assert s["ok"] and s["features"][2]["suppressed"], s
-    u = edit("undo_change", change_id=s["change_id"]); assert u["ok"] and not u["features"][2]["suppressed"], u
-    n = edit("organize_features", action="rename", feature="Boss", name="Post"); assert n["ok"] and names()[2] == "Post", n
-    u = edit("undo_change", change_id=n["change_id"]); assert u["ok"] and names()[2] == "Boss", u; ok("add from a sketch, suppress, rename, and undo")
-    a = edit("organize_features", action="roll_to_here", feature="Sketch 1"); assert a["ok"] and a["features"][2]["rolled_back"], a
-    b = edit("organize_features", action="roll_to_here", feature="Extrude 1"); assert b["ok"] and b["features"][1]["rolled_back"], b
-    u = edit("undo_change", change_id=b["change_id"]); assert u["ok"] and "rolled_back" not in u["features"][1] and u["features"][2]["rolled_back"], u
-    u = edit("undo_change", change_id=a["change_id"]); assert u["ok"] and u["rolled_back_to_end"], u; ok("the rollback bar moves, and undo puts it where it was")
-    u = edit("undo_change", change_id=boss["change_id"]); assert u["ok"] and names() == ["Extrude 1", "Sketch 1"], u; ok("undo removes the added feature")
-    r = edit("add_feature", type="e1::m1::extrude"); assert r["ok"] and js("mock.created") == ["extrude", "e1::m1"], r
-    u = edit("undo_change", change_id=r["change_id"]); assert u["ok"], u; ok("a custom feature is made with its namespace")
+    if sys.argv[1] == "values":
+        r = edit("edit_feature", answer=None, preview=True, feature="Extrude 1", parameters={"depth": "30 mm"}); assert r["applied"] is False and r["preview"]["parts"] and now() == "25 mm", r; ok("a feature preview is cancelled, and the old value is back before the answer")
+        r = edit("edit_feature", feature="Extrude 1", parameters={"depth": "13 mm"}); assert code(r) == "REGEN_ERROR" and "did not regenerate" in r["error"]["message"] and "could not confirm" not in r["error"]["message"] and now() == "25 mm", r; ok("a change that fails to build is cancelled")
+        r = edit("edit_feature", feature="Extrude 1", parameters={"depth": "7 mm"}); assert code(r) == "REGEN_ERROR" and "without keeping" in r["error"]["message"] and now() == "25 mm", r; ok("an accept that Onshape turns into a cancel is noticed")
+        r = edit("edit_feature", feature="Extrude 1", parameters={"operation": "BROKEN", "depth": "30 mm"}); assert code(r) == "INVALID_PARAMETER" and "operation" in r["error"]["message"] and r["error"]["stored"] == "NEW" and now() == "25 mm", r; ok("an option that Onshape ignores is noticed, and nothing else is kept")
+        r = edit("edit_feature", feature="Extrude 1", parameters={"faces": ["JIK", "JIC"]}); assert code(r) == "INVALID_PARAMETER" and now("faces") == [], r; ok("geometry that Onshape does not take is noticed")
+        r = edit("edit_feature", feature="Extrude 1", parameters={"depth": "30 mm", "operation": "ADD", "flip": True, "note": "hi", "faces": ["JIK"]})
+        assert r["ok"] and "warning" not in r and r["after"] == {"depth": "30 mm", "operation": "ADD", "flip": True, "note": "hi", "faces": ["JIK"]}, r; ok("every kind of value in one edit")
+        one = edit("edit_feature", feature="Extrude 1", parameters={"faces": ["JIL"]}); assert one["ok"] and one["after"] == {"faces": ["JIL"]}, one; ok("one face replaced by another")
+        u = edit("undo_change", change_id=one["change_id"]); assert u["ok"] and now("faces")[0]["ids"] == ["JIK"], u
+        u = edit("undo_change", change_id=r["change_id"]); assert u["ok"] and [now(k) for k in ("depth", "operation", "flip", "note", "faces")] == ["25 mm", "NEW", False, "", []], u; ok("undo restores every value")
+        r = edit("add_feature", answer=None, preview=True, type="extrude", parameters={"depth": "8 mm"}); assert r["applied"] is False and names() == ["Extrude 1", "Sketch 1"], r; ok("a cancelled new feature leaves nothing")
+        r = edit("add_feature", type="extrude", parameters={"depth": "8 mm", "faces": ["Sketch 1"]}, name="Boss"); assert r["ok"] and r["name"] == "Boss" and "warning" not in r and now(f="Boss") == "8 mm" and js("mock.created") == ["extrude", ""], r; boss = r
+        s = edit("organize_features", action="suppress", feature="Boss"); assert s["ok"] and s["features"][2]["suppressed"], s
+        u = edit("undo_change", change_id=s["change_id"]); assert u["ok"] and not u["features"][2]["suppressed"], u
+        n = edit("organize_features", action="rename", feature="Boss", name="Post"); assert n["ok"] and names()[2] == "Post", n
+        u = edit("undo_change", change_id=n["change_id"]); assert u["ok"] and names()[2] == "Boss", u; ok("add from a sketch, suppress, rename, and undo")
+        a = edit("organize_features", action="roll_to_here", feature="Sketch 1"); assert a["ok"] and a["features"][2]["rolled_back"], a
+        b = edit("organize_features", action="roll_to_here", feature="Extrude 1"); assert b["ok"] and b["features"][1]["rolled_back"], b
+        u = edit("undo_change", change_id=b["change_id"]); assert u["ok"] and "rolled_back" not in u["features"][1] and u["features"][2]["rolled_back"], u
+        u = edit("undo_change", change_id=a["change_id"]); assert u["ok"] and u["rolled_back_to_end"], u; ok("the rollback bar moves, and undo puts it where it was")
+        u = edit("undo_change", change_id=boss["change_id"]); assert u["ok"] and names() == ["Extrude 1", "Sketch 1"], u; ok("undo removes the added feature")
+        r = edit("add_feature", type="e1::m1::extrude"); assert r["ok"] and js("mock.created") == ["extrude", "e1::m1"], r
+        u = edit("undo_change", change_id=r["change_id"]); assert u["ok"], u; ok("a custom feature is made with its namespace")
+    else:
+        # ---- comparing a sketch with what Onshape stored ----
+        r = edit("add_feature", type="extrude", parameters={"faces": ["S1"]}); assert r["ok"] and "warning" not in r, r; by_id = r
+        r = edit("edit_feature", answer=None, feature=by_id["feature_id"], parameters={"faces": ["Sketch 1"]}); assert code(r) == "INVALID_PARAMETER" and "already" in r["error"]["message"], r
+        one = edit("edit_feature", feature=by_id["feature_id"], parameters={"faces": ["JIK"]}); assert one["ok"], one
+        u = edit("undo_change", change_id=one["change_id"]); assert u["ok"] and "warning" not in u and now("faces", by_id["feature_id"])[0]["feature_id"] == "S1", u
+        u = edit("undo_change", change_id=by_id["change_id"]); assert u["ok"], u; ok("a sketch given by ID is recognised in what Onshape stored, and undo can choose it again")
+        js("mock.wrongSketch=true"); r = edit("add_feature", type="extrude", parameters={"faces": ["Sketch 1"]}); js("mock.wrongSketch=false")
+        assert code(r) == "INVALID_PARAMETER" and len(names()) == 2, r; ok("another sketch than the one asked for is noticed")
+
     assert js("mock.keys.length") == 0 and js("mock.pressed") == 0, "a feature edit sent input"; ok("no feature edit sent a click or a key")
     assert not moved, moved; ok("the revision in each reply is the current one")
 finally:

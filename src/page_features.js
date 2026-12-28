@@ -29,15 +29,6 @@
   // ---- one open feature ----
   const paramOf = (id, param) => attempt(() => model().featureIdToFeature.get(id).parameters.find((p) => p.parameterId === param));
 
-  /// Whether Onshape holds what was asked. A sketch or feature given as geometry is stored as its regions, with
-  /// other IDs, so for those only the number and the feature can be compared.
-  function holds(p, now, want) {
-    if (paramKind(p) !== "geometry") return sameValue(p, plain(now) ?? (paramKind(p) === "boolean" ? false : null), want);
-    const queries = now?.queries ?? [];
-    if (sameValue(p, plain(now), want)) return true;
-    return queries.length === want.length && want.some((id) => !metadata()[id]) && want.filter((id) => metadata()[id]).every((id) => plain(now).includes(id));
-  }
-
   async function setParameter(c, id, { p, v }) {
     const key = p.parameterId, kind = paramKind(p), now = () => paramOf(id, key), done = () => holds(p, now(), v);
     const mine = c.featureModel.getParameter(key) ?? stop("INVALID_PARAMETER", `${key} is not in this feature`);

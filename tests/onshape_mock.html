@@ -12,7 +12,8 @@ const $=s=>document.querySelector(s),el=h=>{const t=document.createElement('temp
 window.mock={compileMs:300,failMates:false,mangle:false,trusted:true};
 mock.pressed=0;document.addEventListener('mousedown',e=>{if(!e.isTrusted)mock.trusted=false;if(document.querySelector('#side,#pop,#bar,#tabs')&&e.target.closest('#side,#pop,#bar,#tabs'))mock.pressed++},true);
 const list={_listName:'selectionList',items:[],eventObservable:subject(),toArray(){return this.items},reset(x){this.items=x;this.eventObservable.fire()}};
-const changed=subject(),TABS=[{id:'a1',name:'Assembly 1',icon:'assembly'},{id:'f1',name:'Feature Studio 1',icon:'feature-studio-element'},{id:'c1',name:'Part Studio 1',icon:'partstudio'}];
+const changed=subject(),announced=subject();changed.subscribe(()=>mock.quiet||announced.fire());
+const TABS=[{id:'a1',name:'Assembly 1',icon:'assembly'},{id:'f1',name:'Feature Studio 1',icon:'feature-studio-element'},{id:'c1',name:'Part Studio 1',icon:'partstudio'}];
 let open=location.pathname.split('/e/')[1]||'a1',seq=3;
 // ---- assembly ----
 const mk=(id,name,part,at)=>({id,part,at,fixed:false,suppressed:false,hidden:false,attributes:{id,nodeId:id,name_:name,elementId:'c1',microversionId:'m9',documentId:'',hasRegenError:0,regenErrorMsg:'',isAssemblyRoot:false},
@@ -49,13 +50,13 @@ const openFeature=(n,fresh)=>{const id=n.getFeatureId(),f=feats.get(id),old=copy
   const bad=()=>/^13 /.test(f.parameters[0].expression);
   const c={old,fresh,n,featureModel:{get:k=>k==='featureId'?id:k==='featureType'?f.featureType:k==='regenErrorMsg'?(bad()?'Extrude did not regenerate properly.':''):undefined,getParameter:P,getHasRegenError:bad},
     isSketchFeatureController:()=>false,setSelectionFocusToParameter:p=>{focus=p.key},
-    chosen:items=>{const p=focus&&f.parameters.find(x=>x.parameterId===focus);if(p?.queries)later(()=>{p.queries=items.filter(s=>s.selectionId!=='JIC').map(s=>s.selectionId==='S1'?{featureId:'S1',deterministicIds:['REGION'],getMessageName:()=>'bsedit.GBTMIndividualSketchRegionQuery'}:{deterministicIds:[s.selectionId],getMessageName:()=>'bsedit.GBTMIndividualQuery'})})}};
+    chosen:items=>{const p=focus&&f.parameters.find(x=>x.parameterId===focus);if(p?.queries)later(()=>{p.queries=items.filter(s=>s.selectionId!=='JIC').map(s=>s.selectionId==='S1'?{featureId:mock.wrongSketch?'S9':'S1',filterInnerLoops:true,deterministicIds:['REGION'],getMessageName:()=>'bsedit.GBTMIndividualSketchRegionQuery'}:{deterministicIds:[s.selectionId],getMessageName:()=>'bsedit.GBTMIndividualQuery'})})}};
   setTimeout(()=>{editor=c;$('#pop').replaceChildren(el('<div class="feature-dialog-main"><span class="ns-dialog-title">Extrude</span></div>'))},150)};
 list.eventObservable.subscribe(()=>editor?.chosen?.(list.items));
 const featureList={getActiveFeatureController:()=>editor,
   commitOrCancelAnyPendingEditsAndCloseFeatureDialog(how){const c=editor;if(!c)return;if(![0,1].includes(how))throw Error('bad code');editor=null;$('#pop').replaceChildren();const f=feats.get(c.n.getFeatureId());
     if(how===0||/^7 /.test(f.parameters[0].expression))setTimeout(()=>{if(c.fresh){nodes=nodes.filter(x=>x!==c.n);feats.delete(c.n.getFeatureId());bar=nodes.length}else f.parameters=c.old;changed.fire()},500);else changed.fire()},
-  sendRenameMsg(m){if(m.nodeId!=='N'+m.featureId||m.elementId!=='c1')throw Error('bad rename');setTimeout(()=>{nodes.find(n=>n.id===m.featureId).attributes.name=m.newName;changed.fire()},60)},
+  sendRenameMsg(m){if(mock.deaf)return;if(m.nodeId!=='N'+m.featureId||m.elementId!=='c1')throw Error('bad rename');setTimeout(()=>{nodes.find(n=>n.id===m.featureId).attributes.name=m.newName;changed.fire()},60)},
   onNodeDelete(ns){setTimeout(()=>{nodes=nodes.filter(n=>!ns.includes(n));ns.forEach(n=>feats.delete(n.getFeatureId()));bar=nodes.length;changed.fire()},100)},
   onNodeSuppress(ids,on){setTimeout(()=>{nodes.filter(n=>ids.includes(n.getNodeId())).forEach(n=>n.suppressed=on);changed.fire()},100)},
   contextMenuRollbackBarReorder(n){setTimeout(()=>{bar=n?nodes.indexOf(n)+1:nodes.length;changed.fire()},100)}};
@@ -65,7 +66,7 @@ const trigger=(c,a,ns)=>{if(open!=='c1')throw Error('wrong tab');if(c===COMMANDS
 const partBox={id:'JHD',name:'Part 1',isSolidBody:()=>true,bounds:{min:[0,0,0],max:[.02,.02,.025]}};
 const shown={bodyComponent:{idToMetaData:META,getBodyIds:()=>['JHD']},retrieveBodyMetaData:()=>partBox,getEntityBounds:studio.getEntityBounds};
 const other={isAssembly:()=>false,isPartStudio:()=>open==='c1',getNodes:()=>[...nodes.slice(0,bar),{getRollbackBar:true},...nodes.slice(bar)],featureIdToFeature:feats,viewer:{getModelViewManagers:()=>({modelViewManagers:{a:{displayedPartStudio:shown}}})},
-  getNodeModelFromFeatureId:id=>nodes.find(n=>n.getFeatureId()===id),getRollbackBarNodeIndex:()=>bar,computedDataProcessedSubject:changed,nodesChangedSubject:changed,isOperationInProgressSubject:subject(),regenErrors:{errors:[]}};
+  getNodeModelFromFeatureId:id=>nodes.find(n=>n.getFeatureId()===id),getRollbackBarNodeIndex:()=>bar,computedDataProcessedSubject:changed,nodesChangedSubject:announced,isOperationInProgressSubject:subject(),regenErrors:{errors:[]}};
 const drawList=()=>{$('#side').replaceChildren(...open!=='a1'?[]:[el(`<div class="os-list-item is-instance" data-id="ROOT"><span>Assembly 1</span></div>`),
   ...inst.map(n=>el(`<div class="os-list-item is-instance" data-id="${n.id}"><b class="os-list-item-inner"><i></i><span>${n.attributes.name_.replace('<','&lt;')}</span></b></div>`)),
   ...mates.map(m=>el(`<div class="os-list-item is-mate-item" data-id="${m.id}" feature-id="${m.id}" feature-type="mate"><span>${m.name_}</span></div>`))])};
