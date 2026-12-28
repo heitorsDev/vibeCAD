@@ -1,0 +1,347 @@
+//! Holds the latest state of each Onshape page and answers local clients.
+use crate::browser::{self, Pipe};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const ADAPTER: &str = include_str!("adapter.js");
+const HEADER: &str = include_str!("header.js");
+const BINDING: &str = "__osbSend";
+const CONTROL: &str = "__osbControl";
+/// Isolated script world of the header; page scripts cannot use CONTROL.
+const HEADER_WORLD: &str = "onshape-bridge-header";
+const HOME: &str = "https://cad.onshape.com/documents";
+/// The page reports at least every 2 s; silence beyond this means it is stuck.
+const STALE_MS: u64 = 6000;
+
+#[derive(Default)]
+struct State {
+    /// Browser target id -> attached session id (empty while attaching).
+    targets: HashMap<String, String>,
+    /// Session id -> last report and when it arrived.
+    pages: HashMap<String, (Value, u64)>,
+    /// Session id -> script context of its header.
+    headers: HashMap<String, i64>,
+    revision: u64,
+    sharing: bool,
+    /// When an agent last received context.
+    read_at: Option<u64>,
+}
+
+pub fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64
+}
+
+fn private_dir(path: &Path) -> Result<(), String> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)
+        .and_then(|_| fs::set_permissions(path, fs::Permissions::from_mode(0o700)))
+        .map_err(|e| format!("cannot prepare {}: {e}", path.display()))
+}
+
+fn socket_path() -> Result<PathBuf, String> {
+    let base = std::env::var_os("ONSHAPE_BRIDGE_RUNTIME")
+        .or_else(|| std::env::var_os("XDG_RUNTIME_DIR"))
+        .ok_or("XDG_RUNTIME_DIR is not set")?;
+    Ok(PathBuf::from(base).join("onshape-bridge/daemon.sock"))
+}
+
+fn profile_path() -> Result<PathBuf, String> {
+    if let Some(p) = std::env::var_os("ONSHAPE_BRIDGE_PROFILE") {
+        return Ok(p.into());
+    }
+    let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+    Ok(PathBuf::from(home).join(".local/share/onshape-bridge/chromium"))
+}
+
+/// Remembers "off" between runs, so the bridge never turns itself back on.
+fn off_marker() -> Result<PathBuf, String> {
+    Ok(profile_path()?.with_file_name("off"))
+}
+
+fn set_sharing(st: &mut State, pipe: &Pipe, on: bool) -> Result<(), String> {
+    let marker = off_marker()?;
+    let saved = if on { fs::remove_file(&marker) } else { fs::write(&marker, "") };
+    st.sharing = on;
+    if !on {
+        st.pages.clear();
+    }
+    for session in st.targets.values().filter(|s| !s.is_empty()) {
+        pause(pipe, session, !on);
+    }
+    update_headers(st, pipe);
+    match saved {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("could not save the setting: {e}")),
+        _ => Ok(()),
+    }
+}
+
+fn pause(pipe: &Pipe, session: &str, paused: bool) {
+    pipe.send(Some(session), "Runtime.evaluate", json!({ "expression": format!("window.__osbPaused={paused}") }));
+}
+
+fn update_headers(st: &State, pipe: &Pipe) {
+    for (session, context) in &st.headers {
+        let report = st.pages.get(session).map(|(v, _)| v);
+        let info = json!({ "sharing": st.sharing, "read_at": st.read_at,
+            "detail": report.and_then(crate::context::headline).unwrap_or("Open a document to share it".into()) });
+        pipe.send(Some(session), "Runtime.evaluate",
+            json!({ "contextId": context, "expression": format!("__osbHeader({info})") }));
+    }
+}
+
+fn allowed_hosts() -> Vec<String> {
+    let mut hosts = vec!["onshape.com".to_string()];
+    hosts.extend(std::env::var("ONSHAPE_BRIDGE_TEST_HOST")); // the mock page
+    hosts
+}
+
+fn is_onshape(url: &str, hosts: &[String]) -> bool {
+    let Some((scheme, rest)) = url.split_once("://") else { return false };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit('@').next().unwrap_or("").split(':').next().unwrap_or("");
+    matches!(scheme, "https" | "http")
+        && hosts.iter().any(|h| host == h || host.ends_with(&format!(".{h}")))
+}
+
+pub fn request(cmd: &str) -> Result<Value, String> {
+    let not_running = |_| "Onshape Bridge is not running. Start it with: onshape-bridge start".to_string();
+    let mut s = UnixStream::connect(socket_path()?).map_err(not_running)?;
+    let limit = Some(Duration::from_millis(1000));
+    s.set_read_timeout(limit).and(s.set_write_timeout(limit)).map_err(|e| e.to_string())?;
+    writeln!(s, "{cmd}").map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    BufReader::new(s).read_line(&mut line).map_err(|e| format!("bridge did not answer: {e}"))?;
+    serde_json::from_str(&line).map_err(|e| format!("bad answer from bridge: {e}"))
+}
+
+pub fn start(url: Option<&str>) -> Result<(), String> {
+    let hosts = allowed_hosts();
+    let url = url.unwrap_or(HOME);
+    if !is_onshape(url, &hosts) {
+        return Err(format!("not an Onshape address: {url}"));
+    }
+    if request("ping").is_ok() {
+        return Err("Onshape Bridge is already running".into());
+    }
+    let (socket, profile) = (socket_path()?, profile_path()?);
+    private_dir(socket.parent().unwrap())?;
+    private_dir(&profile)?;
+    let _ = fs::remove_file(&socket); // left over from a crash: nothing answered above
+    let listener = UnixListener::bind(&socket).map_err(|e| format!("cannot open socket: {e}"))?;
+    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+
+    let (mut child, pipe, messages) =
+        browser::launch(&profile, url).map_err(|e| format!("cannot start Chromium: {e}"))?;
+    let pipe = Arc::new(pipe);
+    let state = Arc::new(Mutex::new(State { sharing: !off_marker()?.exists(), ..State::default() }));
+
+    let (s, p) = (state.clone(), pipe.clone());
+    std::thread::spawn(move || {
+        for client in listener.incoming().flatten() {
+            let (s, p) = (s.clone(), p.clone());
+            std::thread::spawn(move || answer(client, &s, &p));
+        }
+    });
+
+    let hosts_json = json!(hosts).to_string();
+    let scripts = [ADAPTER, HEADER].map(|s| s.replace("__OSB_HOSTS__", &hosts_json));
+    pipe.send(None, "Target.setDiscoverTargets", json!({ "discover": true }));
+    for msg in messages {
+        handle(&msg, &state, &pipe, &scripts, &hosts);
+    }
+    let _ = child.wait();
+    let _ = fs::remove_file(&socket);
+    Ok(())
+}
+
+fn handle(msg: &Value, state: &Mutex<State>, pipe: &Pipe, scripts: &[String; 2], hosts: &[String]) {
+    let p = &msg["params"];
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+    match msg["method"].as_str() {
+        Some("Target.targetCreated" | "Target.targetInfoChanged") => {
+            let info = &p["targetInfo"];
+            let id = text(&info["targetId"]);
+            let ours = info["type"] == "page" && is_onshape(info["url"].as_str().unwrap_or(""), hosts);
+            let mut st = state.lock().unwrap();
+            match (ours, st.targets.get(&id).cloned()) {
+                (true, None) => {
+                    st.targets.insert(id.clone(), String::new());
+                    pipe.send(None, "Target.attachToTarget", json!({ "targetId": id, "flatten": true }));
+                }
+                // Left Onshape, for example to an external sign-in page: let go of it.
+                (false, Some(session)) if !session.is_empty() => {
+                    st.targets.remove(&id);
+                    st.pages.remove(&session);
+                    st.headers.remove(&session);
+                    pipe.send(None, "Target.detachFromTarget", json!({ "sessionId": session }));
+                }
+                _ => {}
+            }
+        }
+        Some("Target.attachedToTarget") => {
+            let session = text(&p["sessionId"]);
+            state.lock().unwrap().targets.insert(text(&p["targetInfo"]["targetId"]), session.clone());
+            let s = Some(session.as_str());
+            pipe.send(s, "Runtime.enable", json!({}));
+            pipe.send(s, "Page.enable", json!({}));
+            pipe.send(s, "Runtime.addBinding", json!({ "name": BINDING }));
+            pipe.send(s, "Runtime.addBinding", json!({ "name": CONTROL, "executionContextName": HEADER_WORLD }));
+            let [adapter, header] = scripts;
+            pipe.send(s, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": adapter, "runImmediately": true }));
+            pipe.send(s, "Page.addScriptToEvaluateOnNewDocument",
+                json!({ "source": header, "worldName": HEADER_WORLD, "runImmediately": true }));
+        }
+        Some("Runtime.bindingCalled") if p["name"] == BINDING => {
+            if let Ok(report) = serde_json::from_str::<Value>(p["payload"].as_str().unwrap_or("")) {
+                let session = text(&msg["sessionId"]);
+                let mut st = state.lock().unwrap();
+                if !st.targets.values().any(|s| *s == session) {
+                    return;
+                }
+                if !st.sharing {
+                    pause(pipe, &session, true);
+                    return;
+                }
+                let old = st.pages.get(&session).map(|(v, _)| v);
+                let changed = old.and_then(crate::context::headline) != crate::context::headline(&report);
+                let key = |v: &Value| (v["target"].clone(), v["model_rev"].clone());
+                if old.map(key) != Some(key(&report)) {
+                    st.revision += 1;
+                }
+                st.pages.insert(session, (report, now_ms()));
+                if changed {
+                    update_headers(&st, pipe);
+                }
+            }
+        }
+        Some("Runtime.bindingCalled") if p["name"] == CONTROL => {
+            let mut st = state.lock().unwrap();
+            match p["payload"].as_str() {
+                Some("hello") => {
+                    if let Some(context) = p["executionContextId"].as_i64() {
+                        st.headers.insert(text(&msg["sessionId"]), context);
+                        update_headers(&st, pipe);
+                    }
+                }
+                Some(c @ ("share_on" | "share_off")) => {
+                    if let Err(e) = set_sharing(&mut st, pipe, c == "share_on") {
+                        eprintln!("{e}");
+                    }
+                }
+                _ => {}
+            }
+        }
+        // A reload: the old report no longer describes the page.
+        Some("Page.frameNavigated") if p["frame"]["parentId"].is_null() => {
+            let session = text(&msg["sessionId"]);
+            state.lock().unwrap().pages.remove(&session);
+        }
+        Some("Target.detachedFromTarget") => {
+            let session = text(&p["sessionId"]);
+            let mut st = state.lock().unwrap();
+            st.pages.remove(&session);
+            st.headers.remove(&session);
+            st.targets.retain(|_, s| *s != session);
+        }
+        Some("Target.targetDestroyed") => {
+            state.lock().unwrap().targets.remove(&text(&p["targetId"]));
+        }
+        _ => {}
+    }
+}
+
+fn current(st: &State) -> Value {
+    if !st.sharing {
+        return json!({ "available": false, "reason": "The user turned the bridge off. They can turn it on with the switch at the top of the Onshape window." });
+    }
+    // The page you used last is the one the agent sees.
+    let page = st
+        .pages
+        .values()
+        .filter(|(v, _)| v["target"].is_object())
+        .max_by_key(|(v, _)| v["focused_at"].as_u64().unwrap_or(0));
+    let Some((report, at)) = page else {
+        return json!({ "available": false, "reason": "No Onshape document tab is open in the bridge window." });
+    };
+    let age = now_ms().saturating_sub(*at);
+    if age > STALE_MS {
+        return json!({ "available": false, "reason": format!("The Onshape page has not reported for {} s.", age / 1000) });
+    }
+    let mut out = json!({ "available": true, "revision": st.revision, "report_age_ms": age,
+        "delivery_ms": at.saturating_sub(report["sent_at"].as_u64().unwrap_or(*at)) });
+    for (k, v) in report.as_object().into_iter().flatten() {
+        out[k] = v.clone();
+    }
+    out
+}
+
+fn answer(client: UnixStream, state: &Mutex<State>, pipe: &Pipe) {
+    let _ = client.set_read_timeout(Some(Duration::from_secs(1)));
+    let mut line = String::new();
+    if BufReader::new(&client).read_line(&mut line).is_err() {
+        return;
+    }
+    let reply = {
+        let mut st = state.lock().unwrap();
+        match line.trim() {
+            "ping" => json!({ "ok": true }),
+            "state" => current(&st),
+            "context" => {
+                let now = current(&st);
+                if now["available"] == true {
+                    st.read_at = Some(now_ms());
+                    update_headers(&st, pipe);
+                }
+                now
+            }
+            c @ ("share_on" | "share_off") => match set_sharing(&mut st, pipe, c == "share_on") {
+                Ok(()) => json!({ "sharing": st.sharing }),
+                Err(e) => json!({ "sharing": st.sharing, "warning": e }),
+            },
+            // Lets the end-to-end test press the real switch. Only with the mock page.
+            "test_press_switch" if std::env::var_os("ONSHAPE_BRIDGE_TEST_HOST").is_some() => {
+                for session in st.headers.keys() {
+                    for kind in ["mousePressed", "mouseReleased"] {
+                        pipe.send(Some(session), "Input.dispatchMouseEvent",
+                            json!({ "type": kind, "x": 30, "y": 17, "button": "left", "clickCount": 1 }));
+                    }
+                }
+                json!({ "ok": true })
+            }
+            "stop" => {
+                pipe.send(None, "Browser.close", json!({}));
+                json!({ "stopping": true })
+            }
+            _ => json!({ "error": "unknown command" }),
+        }
+    };
+    let _ = writeln!(&client, "{reply}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_onshape;
+
+    #[test]
+    fn only_onshape_addresses_match() {
+        let h = vec!["onshape.com".to_string()];
+        for ok in ["https://cad.onshape.com/documents", "https://acme.onshape.com/x", "https://onshape.com"] {
+            assert!(is_onshape(ok, &h), "{ok}");
+        }
+        for bad in [
+            "https://evilonshape.com/", "https://onshape.com.evil.io/", "https://evil.io/?u=onshape.com",
+            "https://onshape.com@evil.io/", "https://accounts.google.com/", "file:///onshape.com", "about:blank",
+        ] {
+            assert!(!is_onshape(bad, &h), "{bad}");
+        }
+    }
+}

@@ -1,0 +1,51 @@
+mod browser;
+mod context;
+mod daemon;
+mod mcp;
+
+use std::process::ExitCode;
+
+const USAGE: &str = "onshape-bridge: live Onshape context for agents
+
+  start [URL]     open the Onshape window and run the bridge
+  stop            close the window and the bridge
+  status          show the current state as JSON
+  share on|off    same as the switch in the window: off stops all reading
+  mcp             MCP server over stdio (used by agents)
+  context         short context for a prompt hook; silent if unavailable";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["start"] => daemon::start(None),
+        ["start", url] => daemon::start(Some(url)),
+        ["stop"] => print(daemon::request("stop")),
+        ["status"] => print(daemon::request("state")),
+        ["share", "on"] => print(daemon::request("share_on")),
+        ["share", "off"] => print(daemon::request("share_off")),
+        ["test-press-switch"] => print(daemon::request("test_press_switch")),
+        ["mcp"] => mcp::serve(),
+        ["context"] => {
+            // A prompt hook must never get in the way, so failures stay silent.
+            if let Ok(state) = daemon::request("context") {
+                if let Some(text) = context::summary(&state) {
+                    println!("{text}");
+                }
+            }
+            Ok(())
+        }
+        _ => Err(USAGE.to_string()),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn print(r: Result<serde_json::Value, String>) -> Result<(), String> {
+    println!("{}", serde_json::to_string_pretty(&r?).unwrap());
+    Ok(())
+}
