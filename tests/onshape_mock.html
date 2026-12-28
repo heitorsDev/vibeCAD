@@ -17,7 +17,7 @@ const TABS=[{id:'a1',name:'Assembly 1',icon:'assembly'},{id:'f1',name:'Feature S
 let open=location.pathname.split('/e/')[1]||'a1',seq=3;
 // ---- assembly ----
 const mk=(id,name,part,at)=>({id,part,at,fixed:false,suppressed:false,hidden:false,attributes:{id,nodeId:id,name_:name,elementId:'c1',microversionId:'m9',documentId:'',hasRegenError:0,regenErrorMsg:'',isAssemblyRoot:false},
-  get(k){return this.attributes[k]},getPartId(){return part},getOccurrencePath:()=>[id],getOccurrence:()=>({path:[id]}),getFeatureId:()=>id,getVisibility(){return this.hidden?41:40},get treeNode(){return{hidden:this.hidden}},getFixed(){return this.fixed},getIsSuppressed(){return this.suppressed},isHidden(){return this.hidden},isAssembly:()=>false,isPart:()=>true});
+  get(k){return this.attributes[k]},getPartId(){return part},getOccurrencePath:()=>[id],getOccurrence:()=>({path:[id]}),getFeatureId:()=>id,getVisibility(){return this.hidden?1:2},getFixed(){return this.fixed},getIsSuppressed(){return this.suppressed},get isHidden(){return this.hidden},isAssembly:()=>false,isPart:()=>true});
 let inst=[mk('I1','Part 1 <1>','JHD',[0,0,0]),mk('I2','Part 2 <1>','JLD',[.05,0,0])],mates=[];
 const root={id:'ROOT',attributes:{isAssemblyRoot:true,name_:'Assembly 1',nodeId:'ROOT'},get(k){return this.attributes[k]}};
 const face=(part,name,z,kind='isPlanarFace')=>({bodyId:part,bodyMetaData:{name},kind,z,geometries:[{surfaceParameters:[]}],featureIds:['F1']});
@@ -72,34 +72,35 @@ const drawList=()=>{$('#side').replaceChildren(...open!=='a1'?[]:[el(`<div class
   ...mates.map(m=>el(`<div class="os-list-item is-mate-item" data-id="${m.id}" feature-id="${m.id}" feature-type="mate"><span>${m.name_}</span></div>`))])};
 const redraw=()=>{drawList();changed.fire()};
 const menu=(items,run)=>{const m=el('<div id="menu"></div>');for(const t of items){const i=el(`<div class="context-menu-item">${t}</div>`);i.onclick=()=>{m.remove();run(t)};m.append(i)}$('#pop').replaceChildren(m)};
-const inAssembly=(c,a,b)=>{const K=COMMANDS;if(c===K.START_ASSEMBLY_TOOL&&a==='mate')return mate(b);if(!a?.every?.(n=>n.id))throw Error('nodes expected');
+const inAssembly=(c,a,b)=>{const K=COMMANDS;if(c===K.START_ASSEMBLY_TOOL&&a==='mate')return mate(b);if(c===K.OPEN_FEATURE_WITH_ID)return mate('',mates.find(m=>m.id===a));if(!a?.every?.(n=>n.id))throw Error('nodes expected');
   setTimeout(()=>{const ids=a.map(n=>n.id);if(c===K.DELETE_ASSEMBLY_NODES)inst=inst.filter(x=>!ids.includes(x.id));else if(c===K.DELETE_MATE)mates=mates.filter(x=>!ids.includes(x.id));
-    else for(const n of a){if(c===K.TOGGLE_ASSEMBLY_NODE_FIXED)n.fixed=b;else if(/^a:sup/.test(c))n.suppressed=b;else if(c===K.TOGGLE_ASSEMBLY_NODE_VISIBILITY&&[40,41].includes(b))n.hidden=b===41}redraw()},80)};
-const treeList={sendRenameMsg(m){if(m.elementId!=='a1'||m.nodeId!==m.featureId)throw Error('bad rename');setTimeout(()=>{const n=inst.find(x=>x.id===m.featureId),t=mates.find(x=>x.id===m.featureId);if(n)n.attributes.name_=m.newName+' <1>';else t.name_=m.newName;redraw()},60)},
+    else for(const n of a){if(c===K.TOGGLE_ASSEMBLY_NODE_FIXED)n.fixed=b;else if(/^a:sup/.test(c))n.suppressed=b;else if(c===K.TOGGLE_ASSEMBLY_NODE_VISIBILITY&&[1,2].includes(b))n.hidden=b===1}redraw()},80)};
+const rename=m=>{if(m.elementId!=='a1'||m.nodeId!==m.featureId)throw Error('bad rename');setTimeout(()=>{const n=inst.find(x=>x.id===m.featureId),t=mates.find(x=>x.id===m.featureId);if(n)n.attributes.name_=m.newName+' <1>';else t.name_=m.newName;redraw()},60)};
+const treeList={
   openInsertDialog(){const old=[...inst];setTimeout(()=>{AssemblyService.currentOpenAssemblyDialog={dialogId:'d1',old};$('#pop').replaceChildren(el('<div><span class="ns-dialog-title">Insert parts and assemblies</span></div>'));setTimeout(()=>{group.loaded=true},300)},80);group.loaded=false},
   insertIntoAssembly([x],flags,drag,kinds){if(flags!==0||drag||!AssemblyService.currentOpenAssemblyDialog)throw Error('bad insert');if(mock.failInsert&&--mock.failInsert===0)return Promise.reject(Error('no room'));
     return new Promise(yes=>setTimeout(()=>{const p=x.insertable;inst.push(mk('I'+seq++,`${p.name} <${inst.filter(i=>i.part===p.deterministicId).length+1}>`,p.deterministicId,[0,0,0]));redraw();yes({})},80))}};
 const shut=()=>{$('#pop').replaceChildren();AssemblyService.currentOpenAssemblyDialog=null};
 const AssemblyService={currentOpenAssemblyDialog:null,closeAssemblyInsert:shut,cancelInsertDialog(){inst=this.currentOpenAssemblyDialog.old;shut();redraw()}};
 const item=(name,id,setup)=>({insertable:{name,deterministicId:id},getInsertableName:()=>name,getHasConfigurations:()=>!!setup,getConfigurationForCurrentInsertables:()=>[]});
-const group={loaded:false,getIsLoaded(){return this.loaded},getElementInsertableViewModels:()=>[{...item('Part Studio 1'),getElementId:()=>'c1',getChildViewModels:()=>[item('Part 1','JHD'),item('Part 2','JLD'),item('Twin','JT1'),item('Twin','JT2'),item('Needs setup','JN',true)]}]};
+const group={loaded:false,getIsLoaded(){return this.loaded},getElementInsertableViewModels:()=>[{...item('Part Studio 1'),getElementId:()=>'c1',getChildViewModels:()=>[item('Part 1','JHD'),item('Part 2','JLD'),item('Twin','JT1'),item('Twin','JT2'),item('Needs setup','JN',true)]},{...item('Part Studio 2'),getElementId:()=>'c2',getChildViewModels:()=>[item('Part 1','JZ1')]}]};
 const SelectItemWidgetService={insertablesGroupsById:{d1:[group]},createInsertableSelection:(insertable,configuration)=>({insertable,configuration})};
 // ---- mates ----
 const P=(id,name,type,more={})=>({parameterId:id,parameterName:name,getMessageName:()=>'bsedit.GBTParameterSpec'+type,...more});
 const SPEC={gbtSpec:{featureType:'mate',parameters:[P('mateType','Mate type','Enum',{options:['FASTENED','REVOLUTE'],optionNames:['Fastened','Revolute'],defaultValue:{value:'FASTENED',getMessageName:()=>'bsedit.GBTMParameterEnum'}}),
   P('mateConnectorsQuery','Mate connectors','Query',{maxNumberOfPicks:2}),P('limitZMax','Z max','Quantity',{ranges:[{units:'meter',minValue:-1e5,maxValue:1e5,defaultValue:0}]})]},getDisplayName:()=>'Mate',isFromStandardLibrary:()=>true,getNamespace:()=>''};
 let mateEditor=null;
-const mate=type=>setTimeout(()=>{const id='M'+seq++,old=inst.map(n=>[n,n.at]),later=f=>setTimeout(()=>{f();redraw()},80);let focus=null;
+const mate=(type,again)=>setTimeout(()=>{if(again){mateEditor={...again.editor,old:inst.map(n=>[n,n.at]),keep:true};$('#pop').replaceChildren(el('<div class="feature-dialog-main"></div>'));return}const id='M'+seq++,old=inst.map(n=>[n,n.at]),later=f=>setTimeout(()=>{f();redraw()},80);let focus=null;
   const msg={featureId:id,featureType:'mate',parameters:[G('ParameterEnum','mateType',{value:type}),G('ParameterQueryList','mateConnectorsQuery',{queries:[]}),G('ParameterQuantity','limitZMax',{expression:'0 mm'})]},par=k=>msg.parameters.find(p=>p.parameterId===k),picks=()=>par('mateConnectorsQuery').queries;
-  const m={id,name_:(type==='FASTENED'?'Fastened ':'Revolute ')+(mates.length+1),hasRegenError:0,suppressed:false,getIsSuppressed(){return this.suppressed},getFeatureId:()=>id,getFeatureType:()=>'mate',getFeatureMsg:()=>msg,
+  const m={id,name_:(type==='FASTENED'?'Fastened ':'Revolute ')+(mates.length+1),hasRegenError:0,suppressed:false,getIsSuppressed(){return this.suppressed},getFeatureId:()=>id,getFeatureType:()=>'mate',
     get children(){return picks().map((q,i)=>({id:id+i,treeNode:{occurrences:[q.path[0]]}}))},treeNode:{get mateType(){return par('mateType').value},get mateConnectors(){return picks().map((q,i)=>id+i)}}};
   mates.push(m);$('#pop').replaceChildren(el('<div class="feature-dialog-main"><span class="ns-dialog-title">Mate</span></div>'));
   const bad=()=>picks().length<2||!!mock.failMates;
   mateEditor={old,m,setSelectionFocusToParameter:p=>{focus=p.key},implicitMateConnectorController:{onInferenceSelected(s){if(focus!=='mateConnectorsQuery'||s.deterministicId==='JLH')return;if(!Array.isArray(s.occurrence.path)||!inst.some(n=>n.id===s.occurrence.path[0]))throw Error('bad occurrence');mock.point=s.inferenceType;
       later(()=>{picks().push({deterministicIds:[s.deterministicId],path:s.occurrence.path});if(picks().length===2)inst.find(n=>n.id===picks()[0].path[0]).at=[.05,0,.03]})}},
-    featureModel:{get:k=>({featureId:id,featureType:'mate',regenErrorMsg:bad()?mock.failMates?'Mate is overdefined.':'Mate needs two mate connectors.':''})[k],getHasRegenError:bad,
-      getParameter:key=>par(key)&&{key,getIsReadOnly:()=>false,setQuantityExpression:v=>later(()=>{par(key).expression=v}),setEnumValue:v=>later(()=>{par(key).value=v})}}};redraw()},150);
-const mateListController={getActiveFeatureController:()=>mateEditor,commitOrCancelAnyPendingEditsAndCloseFeatureDialog(how){const e=mateEditor;if(!e)return;mateEditor=null;$('#pop').replaceChildren();if(how===0)setTimeout(()=>{e.old.forEach(([n,at])=>n.at=at);mates=mates.filter(m=>m!==e.m);redraw()},500);else redraw()}};
+    featureModel:{get:k=>({featureId:id,featureType:'mate',regenErrorMsg:bad()?mock.failMates?'Mate is overdefined.':'Mate needs two mate connectors.':''})[k],getHasRegenError:bad,getFeatureMsg:()=>msg,
+      getParameter:key=>par(key)&&{key,getIsReadOnly:()=>false,setQuantityExpression:v=>later(()=>{par(key).expression=v}),setEnumValue:v=>later(()=>{par(key).value=v})}}};m.editor=mateEditor;redraw()},150);
+const mateListController={sendRenameMsg:rename,getActiveFeatureController:()=>mateEditor,commitOrCancelAnyPendingEditsAndCloseFeatureDialog(how){const e=mateEditor;if(!e)return;mateEditor=null;$('#pop').replaceChildren();if(how===0)setTimeout(()=>{e.old.forEach(([n,at])=>n.at=at);if(!e.keep)mates=mates.filter(m=>m!==e.m);redraw()},500);else redraw()}};
 // ---- Feature Studio ----
 let committed='FeatureScript 3149;\nimport(path : "onshape/std/common.fs", version : "3149.0");\n\nexport const boss = 1;\n',notices=[],pane=false,timer;
 const drawNotices=()=>{$('#notices')?.remove();if(!pane||open!=='f1')return;const n=el('<div id="notices"></div>');for(const x of notices)n.append(el(`<table class="feature-script-notice-table"><tbody><tr class="notice-location-row"><td><div class="ace_gutter-cell fs-notice-warning"></div></td><td><div class="notice-location-message">${x.text}</div></td></tr>
@@ -123,7 +124,7 @@ document.body.append(el('<div class="is-button" style="position:absolute;right:0
 window.btTs={commands:COMMANDS,getCommandDispatcher:()=>({trigger}),selectionMgr:{getAllSelectionLists:()=>[list],getElementModelForUsage:()=>open==='a1'?assembly:other},
   selection:{createSelectionFromDeterministicId:(id,o)=>{const m=META[id];if(!m||open==='a1'&&!o)return null;return{selectionId:id,isFace:()=>!m.edge,isEdge:()=>!!m.edge,[m.kind]:()=>true,getPlanarNormal:()=>[0,0,m.z?1:-1]}}},
   elements:{featureSpecs:{FeatureSpecManager:{getSingleton:()=>({getFeatureSpecSetForCurrentElement:()=>({getSpecs:()=>open==='c1'?[EXTRUDE,MINE]:[SPEC]})})}}},
-  injector:{AssemblyService,SelectItemWidgetService,FeatureScriptNoticeService:{getIsNoticePaneOpen:()=>pane},ElementService:{getCurrentElementCollection:()=>TABS.map(t=>({attributes:{elementId:t.id,name:t.name},viewer:t.id==='c1'?viewer:undefined})),
+  injector:{AssemblyService,SelectItemWidgetService,FeatureScriptNoticeService:{getIsNoticePaneOpen:()=>pane},ElementService:{getCurrentElementCollection:()=>[...TABS,{id:'c2',name:'Part Studio 2'}].map(t=>({attributes:{elementId:t.id,name:t.name},viewer:t.id==='c1'?viewer:undefined})),
     getDocumentController:()=>({getActiveFeatureListController:()=>open==='c1'?featureList:null,getActiveMateListController:()=>mateListController,getActiveAssemblyTreeController:()=>treeList})}}};
 draw();
 </script>

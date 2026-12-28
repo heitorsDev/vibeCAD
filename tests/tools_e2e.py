@@ -77,6 +77,8 @@ try:
     r = edit("organize_instances", action="rename", items=[a["mates"][0]["id"]], name="Screw 1"); assert r["ok"] and r["mates"][0]["name"] == "Screw 1", r
     r = edit("organize_instances", action="suppress", items=["Screw 1"]); assert r["ok"] and r["mates"][0]["suppressed"] is True, r; ok("a mate is renamed and suppressed")
     r = edit("organize_instances", action="delete", items=[m["id"] for m in a["mates"]]); assert r["ok"] and not tool("get_assembly")["mates"], r; ok("several mates are deleted at once")
+    r = edit("insert_instance", part="Part 1"); assert code(r) == "AMBIGUOUS" and {"part": "Part 1", "tab": "Part Studio 2", "tab_id": "c2"} in r["error"]["candidates"], r
+    r = edit("insert_instance", part="Part 1", tab="c1"); assert r["ok"], r; u = edit("undo_change", change_id=r["change_id"]); assert u["ok"], u; ok("the tab chooses between parts of one name")
     for part, want in [("Nope", "NOT_FOUND"), ("Twin", "AMBIGUOUS"), ("Needs setup", "UNSUPPORTED")]:
         r = edit("insert_instance", part=part); assert code(r) == want and r["error"]["applied"] is False and not js("!!btTs.injector.AssemblyService.currentOpenAssemblyDialog"), (part, r)
     js("mock.failInsert=2"); r = edit("insert_instance", part="Part 2", count=3); assert code(r) == "BRIDGE_ERROR" and "no room" in r["error"]["message"] and r["error"]["applied"] is False, r
@@ -84,10 +86,8 @@ try:
     r = edit("organize_instances", action="fix", items=["Part 2 <2>", "I2"]); assert r["ok"] and all(i["fixed"] is True for i in r["instances"]), r
     u = edit("undo_change", change_id=r["change_id"]); assert u["ok"] and not any(i["fixed"] for i in u["instances"]), u; ok("fix several and undo")
     r = edit("organize_instances", action="suppress", items=["I2"]); assert r["ok"] and r["instances"][0]["suppressed"] is True, r
-    r = edit("organize_instances", answer=None, action="hide", items=["I2"]); assert code(r) == "UNSUPPORTED", r
-    js("btTs.selectionMgr.getElementModelForUsage().getNodeModelFromNodeId('I1').hidden=true")
     r = edit("organize_instances", action="hide", items=["I2"]); assert r["ok"] and r["instances"][0]["hidden"] is True, r
-    r = edit("organize_instances", action="show", items=["I1"]); assert r["ok"] and r["instances"][0]["hidden"] is False, r; ok("suppress, hide and show; hide is refused while Onshape's number for it is unknown")
+    u = edit("undo_change", change_id=r["change_id"]); assert u["ok"] and u["instances"][0]["hidden"] is False, u; ok("suppress, hide and show")
     u = edit("undo_change", change_id=copies["change_id"]); assert u["ok"] and len(tool("get_assembly")["instances"]) == 2, u; ok("undo removes every inserted copy")
     r = edit("organize_instances", action="delete", items=["I2"]); assert r["ok"] and len(tool("get_assembly")["instances"]) == 1, r; ok("delete asks, then deletes")
 

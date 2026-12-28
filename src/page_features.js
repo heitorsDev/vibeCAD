@@ -9,8 +9,9 @@
   const inAssembly = () => attempt(() => model().isAssembly()) === true;
   const editorList = () => (inAssembly() ? mateList() : features());
   const openEditor = () => attempt(() => editorList().getActiveFeatureController());
-  /// What Onshape has stored for a feature: its parameters and type. In an assembly this is a mate or the like.
-  const featureOf = (id) => attempt(() => (inAssembly() ? model().getNodeModelFromFeatureId(id).getFeatureMsg() : model().featureIdToFeature.get(id)));
+  /// What Onshape has stored for a feature: its parameters and type. In an assembly the page only has these for
+  /// the feature that is open, not for the others.
+  const featureOf = (id) => attempt(() => { if (!inAssembly()) return model().featureIdToFeature.get(id); const c = openEditor(); return editorId(c) === id ? c.featureModel.getFeatureMsg() : null; });
   const CLOSE = { cancel: 0, accept: 1 }; // Onshape's own codes for how a dialog ends
   async function closeFeature(how) {
     if (!openEditor()) return true;
@@ -22,7 +23,7 @@
   const constraintValue = (c) => (c.parameters ?? []).find((p) => p.expression !== undefined && !/^(local|external)/.test(p.parameterId));
   /// Every feature and sketch value. While a feature is open this already shows the draft, and after a cancel
   /// Onshape puts the old values back a moment later. So a cancel is done when this is what it was before.
-  const stored = () => inAssembly() ? JSON.stringify([assemblyState(), mateIds().map((id) => [id, (featureOf(id)?.parameters ?? []).map((p) => [p.parameterId, raw(p)])])]) : JSON.stringify([...model().featureIdToFeature].map(([id, f]) => [id, (f.parameters ?? []).map((p) => [p.parameterId, raw(p)]),
+  const stored = () => inAssembly() ? JSON.stringify([assemblyState(), mateIds().map(mateState)]) : JSON.stringify([...model().featureIdToFeature].map(([id, f]) => [id, (f.parameters ?? []).map((p) => [p.parameterId, raw(p)]),
     (f.entities ?? []).map((e) => [e.entityId, e.startParam, e.endParam, e.geometry?.pntX, e.geometry?.pntY, e.geometry?.xCenter, e.geometry?.yCenter, e.geometry?.radius]),
     (f.constraints ?? []).map((k) => [k.entityId, constraintValue(k)?.expression])]));
   const raw = (p) => p.queries ? p.queries.map((q) => [q.featureId ?? null, ...(q.deterministicIds ?? [])]) : p.items ? p.items.map((i) => (i.parameters ?? []).map(raw)) : p.expression ?? p.value ?? null;
@@ -92,8 +93,9 @@
     // put the old values back. So believe the values only after they have stayed.
     await wait(800);
     await settled();
+    if (inAssembly()) return mateIds().includes(id) ? { id } : stop("REGEN_ERROR", "Onshape closed the feature without keeping it.", stored() === was ? { applied: false } : {});
     const lost = rows.filter((r) => !holds(r.p, paramOf(id, r.p.parameterId), r.v));
-    if (!featureOf(id) || (rows.length && lost.length === rows.length)) stop("REGEN_ERROR", "Onshape closed the feature without keeping the change.", stored() === was ? { applied: false } : {});
+    if (!model().featureIdToFeature.has(id) || (rows.length && lost.length === rows.length)) stop("REGEN_ERROR", "Onshape closed the feature without keeping the change.", stored() === was ? { applied: false } : {});
     return { id };
   }
 
@@ -139,9 +141,19 @@
     return throughEditor(() => command("START_ASSEMBLY_TOOL", "mate", type), (m, c) => !had.has(editorId(c)) && m.getParameter(POINTS_IN) && m.getParameter("mateType"), rows, preview, { setPoints, report });
   };
 
+  /// The stored values of a mate. Onshape sends them only when it is opened, so it is opened and cancelled.
+  act.readMate = async (id) => {
+    const was = stored();
+    command("OPEN_FEATURE_WITH_ID", id);
+    const f = await until(() => featureOf(id), 6000);
+    await settled();
+    const parameters = f ? Object.fromEntries(featureOf(id).parameters.map((p) => [p.parameterId, p])) : null;
+    return (await abandon(was)) ? parameters : null;
+  };
+
   /// Onshape's list of what can be inserted only exists while its Insert panel is open. So the panel opens for a
   /// moment; nothing in it is clicked or filled in. Everything inserted is one step in the document's history.
-  act.insertInstances = async (name, count) => {
+  act.insertInstances = async (name, count, tab) => {
     const service = attempt(() => btTs.injector.AssemblyService), widget = attempt(() => btTs.injector.SelectItemWidgetService);
     const tree = attempt(() => btTs.injector.ElementService.getDocumentController().getActiveAssemblyTreeController());
     if (!service || !widget || !tree) stop("BRIDGE_ERROR", "Onshape's insert functions were not found");
@@ -152,13 +164,13 @@
       const groups = () => attempt(() => widget.insertablesGroupsById[panel().dialogId].filter((g) => g.getIsLoaded()), []);
       const offered = () => groups().flatMap((g) => g.getElementInsertableViewModels().flatMap((e) => [
         ...(isAssemblyTab(e.getElementId()) ? [{ g, v: e, e }] : []), ...(e.getChildViewModels() ?? []).filter((v) => v.insertable?.deterministicId).map((v) => ({ g, v, e }))]))
-        .map((x) => ({ ...x, name: x.v.getInsertableName().trim(), tab: tabName(x.e.getElementId()) }));
-      const matches = () => offered().filter((x) => x.name === name.trim());
+        .map((x) => ({ ...x, name: x.v.getInsertableName().trim(), tab: tabName(x.e.getElementId()), tab_id: x.e.getElementId() }));
+      const matches = () => offered().filter((x) => x.name === name.trim() && (tab === undefined || x.tab === tab || x.tab_id === tab));
       let last = -1;
       await until(() => { const n = offered().length, still = n > 0 && n === last; last = n; return still; }, 10000, 300);
       const hit = matches();
-      if (hit.length > 1) stop("AMBIGUOUS", `${hit.length} parts are named "${name}". Ask the user to rename one.`, { candidates: hit.map((x) => ({ name: x.name, tab: x.tab })) });
-      if (!hit.length) stop("NOT_FOUND", `This document offers no part or assembly named "${name}"`, { offered: [...new Set(offered().map((x) => x.name))].slice(0, 50) });
+      if (hit.length > 1) stop("AMBIGUOUS", `${hit.length} parts are named "${name}". Give the tab too.`, { candidates: hit.map((x) => ({ part: x.name, tab: x.tab, tab_id: x.tab_id })) });
+      if (!hit.length) stop("NOT_FOUND", `This document offers no part or assembly named "${name}"${tab === undefined ? "" : ` in "${tab}"`}`, { offered: offered().map((x) => ({ part: x.name, tab: x.tab })).slice(0, 50) });
       const { g, v, e } = hit[0];
       if ([v, e].some((x) => attempt(() => x.getHasConfigurations()))) stop("UNSUPPORTED", `${name} has configurations, which vibeCAD cannot choose yet`);
       const chosen = widget.createInsertableSelection(v.insertable, attempt(() => v.getConfigurationForCurrentInsertables()) ?? []);
@@ -186,10 +198,10 @@
     if (action === "delete") command(mates ? "DELETE_MATE" : "DELETE_ASSEMBLY_NODES", list);
     else if (action === "fix" || action === "unfix") command("TOGGLE_ASSEMBLY_NODE_FIXED", list, action === "fix");
     else if (action === "suppress" || action === "unsuppress") command(mates ? "TOGGLE_MATE_SUPPRESSED" : "TOGGLE_ASSEMBLY_NODE_SUPPRESSED", list, action === "suppress");
-    else command("TOGGLE_ASSEMBLY_NODE_VISIBILITY", list, visibility(action === "hide"));
+    else command("TOGGLE_ASSEMBLY_NODE_VISIBILITY", list, VISIBILITY[action]);
   };
   act.renameInAssembly = async (n, name) => {
     const id = n.getFeatureId();
-    btTs.injector.ElementService.getDocumentController().getActiveAssemblyTreeController().sendRenameMsg({ featureId: id, nodeId: id, elementId: location.pathname.split("/e/")[1].split("/")[0], newName: name,
-      isDefaultFeature: attempt(() => n.isDefaultFeature, false), folderType: undefined, isAuxiliaryDataFeature: attempt(() => n.isAuxiliaryDataFeature(), false) });
+    btTs.injector.ElementService.getDocumentController().getActiveMateListController().sendRenameMsg({ featureId: id, nodeId: id, elementId: location.pathname.split("/e/")[1].split("/")[0], newName: name,
+      isDefaultFeature: attempt(() => n.isDefaultFeature, false), isAuxiliaryDataFeature: attempt(() => n.isAuxiliaryDataFeature(), false) });
   };

@@ -192,7 +192,7 @@
     return all.length === 1 ? all[0] : all.find((s) => (s.gbtSpec.namespace || "") === (f.namespace || ""));
   });
 
-  const CLASS = { ParameterSpecBoolean: "boolean", ParameterSpecQuery: "geometry", ParameterSpecEnum: "choice", ParameterSpecQuantity: "quantity", ParameterSpecString: "text", ParameterSpecArray: "list" };
+  const CLASS = { ParameterSpecBoolean: "boolean", ParameterSpecQuery: "geometry", ParameterSpecEnum: "choice", ParameterSpecQuantity: "quantity", ParameterSpecNullableQuantity: "quantity", ParameterSpecString: "text", ParameterSpecArray: "list" };
   const paramKind = (p) => CLASS[short(p.getMessageName())] ?? null;
 
   /// Does this field apply, given the other values? null when the rule cannot be read.

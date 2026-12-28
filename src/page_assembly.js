@@ -15,6 +15,8 @@
     const all = attempt(() => model().getAllFeaturesOfTypes(specSet().getSpecs().map((s) => s.gbtSpec.featureType))) ?? stop("UNAVAILABLE", "The mates have not loaded yet");
     return all.filter((f) => !f.occurrence?.path?.length).map((f) => f.featureId);
   };
+  const mateState = (id) => { const f = attempt(() => model().getAssemblyFeature(id)), t = f?.treeNode; return [id, instanceName(f ?? {}), t?.mateType, [...(t?.mateConnectors ?? [])], attempt(() => f.getIsSuppressed())]; };
+  const flag = (n, k) => (typeof n[k] === "function" ? n[k]() : n[k]); // a method on some of Onshape's classes, a value on others
   /// Which instances there are and where. Part of what must be unchanged after a cancel.
   const assemblyState = () => instanceIds().map((id) => [id, matrix(node(id))?.map((x) => Math.round(x * 1e6) + 0) ?? null]);
   const node = (id) => attempt(() => model().getNodeModelFromNodeId(id)) ?? stop("NOT_FOUND", `There is no instance ${id}`);
@@ -52,11 +54,11 @@
       part_id: attempt(() => n.getPartId()), from: doc ? { document_id: doc } : { tab: tabName(own(n, "elementId")), tab_id: own(n, "elementId") }, path,
       ...(path?.length > 1 ? { inside: attempt(() => instanceName(node(path.at(-2)))) } : {}),
       fixed: state(() => n.getFixed(), "Onshape did not say"), suppressed: state(() => n.getIsSuppressed(), "Onshape did not say"),
-      hidden: state(() => n.isHidden(), "Onshape did not say"), position: position(n), ...(failure(n) ? { error: failure(n) } : {}),
+      hidden: state(() => flag(n, "isHidden"), "Onshape did not say"), position: position(n), ...(failure(n) ? { error: failure(n) } : {}),
     };
   }
   function mates() {
-    const all = mateIds().map((id) => { const f = attempt(() => model().getAssemblyFeature(id)); return { id, f, type: attempt(() => f.getFeatureType()) ?? attempt(() => f.treeNode.getFeatureType()) ?? featureOf(id)?.featureType ?? null }; });
+    const all = mateIds().map((id) => { const f = attempt(() => model().getAssemblyFeature(id)); return { id, f, type: attempt(() => f.getFeatureType()) ?? attempt(() => f.treeNode.getFeatureType()) ?? null }; });
     const parts = new Set(all.flatMap(({ f }) => attempt(() => [...f.treeNode.mateConnectors], [])));
     return all.filter(({ id }) => !parts.has(id)).map(({ id, type, f }) => {
       const joined = attempt(() => f.children.flatMap((c) => [...c.treeNode.occurrences]));
@@ -91,16 +93,17 @@
   }
 
   // ---- insert ----
-  plans.insert_instance = ({ part, count = 1 }) => {
+  plans.insert_instance = ({ part, count = 1, tab }) => {
     need("Assembly"); checkFree();
     if (typeof part !== "string" || !part.trim()) stop("INVALID_PARAMETER", "part must be the name of a part or assembly in this document");
+    if (tab !== undefined && typeof tab !== "string") stop("INVALID_PARAMETER", "tab must be the name or ID of a tab");
     if (!Number.isInteger(count) || count < 1 || count > 50) stop("INVALID_PARAMETER", "count must be a whole number from 1 to 50");
-    return { ...where(), subjects: ["current_document"], count, changes: [{ what: "Insert from this document", from: "", to: count > 1 ? `${count} × ${part}` : part }] };
+    return { ...where(), subjects: ["current_document"], count, changes: [{ what: "Insert from this document", from: "", to: `${count > 1 ? `${count} × ` : ""}${part}${tab ? ` from ${tabName(tab) ?? tab}` : ""}` }] };
   };
   edits.insert_instance = async (a) => {
     const { count } = plans.insert_instance(a);
     if (a.preview) stop("UNSUPPORTED", "Inserting has no preview");
-    const now = await act.insertInstances(a.part, count);
+    const now = await act.insertInstances(a.part, count, a.tab);
     if (now.length !== count) stop("BRIDGE_ERROR", `Expected ${count} new instances but found ${now.length}. Read the assembly again.`);
     return { applied: true, instances: now.map(instance), note: "They are free to move until they are fixed or mated.",
       undo: { tool: "organize_instances", args: { action: "delete", items: now } } };
@@ -145,8 +148,10 @@
     if (preview) return { applied: false, preview };
     const added = await until(() => { const now = mates().filter((m) => !before.has(m.id)); return now.length ? now : null; }, 5000);
     if (added?.length !== 1) stop("BRIDGE_ERROR", `Expected one new mate but found ${added?.length ?? 0}. Read the assembly again.`);
-    const kept = featureOf(added[0].id)?.parameters ?? [], wrong = rows.filter((r) => !holds(r.p, kept.find((p) => p.parameterId === r.p.parameterId), r.v)).map((r) => r.p.parameterId);
-    return { applied: true, mate: added[0], ...(wrong.length ? { warning: `Stored differently: ${wrong.join(", ")}` } : {}), instances: sides.map((s, i) => ({ name: instanceName(s.n), before: where0[i], after: position(s.n) })),
+    // The type can be read from the list. Other values need the mate to be opened once more.
+    const more = rows.filter((r) => r.p.parameterId !== "mateType"), kept = more.length ? await act.readMate(added[0].id) : {};
+    const wrong = rows.filter((r) => (r.p.parameterId === "mateType" ? added[0].mate_type !== r.v : kept && !holds(r.p, kept[r.p.parameterId], r.v))).map((r) => r.p.parameterId);
+    return { applied: true, mate: added[0], ...(!kept ? { warning: "The mate was added, but its values could not be read back." } : wrong.length ? { warning: `Stored differently: ${wrong.join(", ")}` } : {}), instances: sides.map((s, i) => ({ name: instanceName(s.n), before: where0[i], after: position(s.n) })),
       undo_note: "Undo deletes the mate. The parts stay where they are now.", undo: { tool: "organize_instances", args: { action: "delete", items: [added[0].id] } } };
   };
 
@@ -154,13 +159,10 @@
   const INSTANCE = {
     fix: { test: (n) => n.getFixed(), undo: "unfix", parts: true }, unfix: { test: (n) => !n.getFixed(), undo: "fix", parts: true },
     suppress: { test: (n) => n.getIsSuppressed(), undo: "unsuppress" }, unsuppress: { test: (n) => !n.getIsSuppressed(), undo: "suppress" },
-    hide: { test: (n) => n.isHidden(), undo: "show", parts: true }, show: { test: (n) => !n.isHidden(), undo: "hide", parts: true },
+    hide: { test: (n) => flag(n, "isHidden"), undo: "show", parts: true }, show: { test: (n) => !flag(n, "isHidden"), undo: "hide", parts: true },
     rename: {}, delete: { always: true },
   };
-  /// Onshape's own number for visible or hidden. The number for hidden is not in the script that was read, so it
-  /// is taken from an instance that is hidden already.
-  const visibility = (hidden) => attempt(() => instanceIds().map(node).find((n) => n.isHidden() === hidden && (!hidden || attempt(() => n.treeNode.hidden) === true)).getVisibility())
-    ?? stop("UNSUPPORTED", `vibeCAD does not know yet how to ${hidden ? "hide" : "show"} an instance here. Ask the user to do it.`);
+  const VISIBILITY = { hide: 1, show: 2 }; // Onshape's own numbers, read live
   plans.organize_instances = ({ action, items, name }) => {
     need("Assembly"); checkFree();
     const o = Object.hasOwn(INSTANCE, action) ? INSTANCE[action] : stop("INVALID_PARAMETER", `action must be one of ${Object.keys(INSTANCE).join(", ")}`);
@@ -173,13 +175,13 @@
     if (new Set(found.map((f) => f.id)).size !== found.length) stop("INVALID_PARAMETER", "items contains the same thing twice");
     const mate = found[0].mate;
     if (found.some((f) => f.mate !== mate)) stop("INVALID_PARAMETER", "Change instances and mates in separate calls");
+    if (!mate && action === "rename") stop("UNSUPPORTED", "An instance is named after its part. Rename the part in its Part Studio.");
     if (mate && o.parts) stop("UNSUPPORTED", `A mate cannot be changed with ${action} here`);
     if (action === "rename" && (found.length !== 1 || typeof name !== "string" || !name.trim() || name.length > 200)) stop("INVALID_PARAMETER", "rename needs one item and a name");
     for (const f of found) {
       if (!mate && attempt(() => f.n.getOccurrencePath().length, 1) > 1) stop("UNSUPPORTED", `${f.name} is inside a subassembly. Change it in that assembly's own tab.`);
       if (o.test && attempt(() => o.test(f.n)) === true) stop("INVALID_PARAMETER", `${f.name} is already so`);
     }
-    if (action === "hide" || action === "show") visibility(action === "hide");
     return { ...where(), subjects: [action], always_ask: !!o.always, affects: found.map((f) => f.name), found, mate, o,
       changes: found.map((f) => ({ what: `${action} ${mate ? "mate " : ""}${f.name}`, from: "", to: action === "rename" ? name : "" })) };
   };
@@ -190,12 +192,11 @@
     else await act.organizeInstances(a.action, found.map((f) => f.n), mate);
     const alive = () => new Set(mate ? mateIds() : instanceIds());
     const done = a.action === "delete" ? () => { const now = alive(); return ids.every((id) => !now.has(id)); }
-      // Onshape adds a number such as <1> to the name of an instance.
-      : a.action === "rename" ? () => { const now = instanceName(node(ids[0])); return now !== found[0].name && now.startsWith(a.name); }
+      : a.action === "rename" ? () => instanceName(node(ids[0])) === a.name
       : () => ids.every((id) => o.test(node(id)));
     if (!(await until(done, 5000))) stop("BRIDGE_ERROR", "Onshape did not apply it, or vibeCAD could not confirm it. Read the assembly again.");
     await settled();
-    const undo = a.action === "rename" ? { action: "rename", items: ids, name: found[0].name.replace(/ <\d+>$/, "") } : o.undo ? { action: o.undo, items: ids } : null;
+    const undo = a.action === "rename" ? { action: "rename", items: ids, name: found[0].name } : o.undo ? { action: o.undo, items: ids } : null;
     return { applied: true, ...(a.action === "delete" ? { deleted: found.map((f) => f.name) } : mate ? { mates: mates().filter((m) => ids.includes(m.id)) } : { instances: ids.map(instance) }),
       ...(undo ? { undo: { tool: "organize_instances", args: undo } } : { undo_note: "vibeCAD cannot revert this. The user can press Ctrl+Z." }) };
   };
