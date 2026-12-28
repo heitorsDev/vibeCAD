@@ -61,6 +61,9 @@ try:
     assert len(by) == 5 and set(r["entities"]) == set(by) and set(r["names"]) >= {"plate.bottom", "plate.top_right", "hole", "hole.center"}, s; ok("names map to the stored entities")
     assert js("mock.log.at(-1)") == ["COINCIDENT", ["S:" + r["names"]["plate.bottom_left"], "PORIGIN"]], js("mock.log"); ok("constraints get the right items, and the origin")
 
+    assert js("mock.own") == 6, js("mock.own"); ok("sizes of new shapes go out with their value, in one message each")
+    r = edit("edit_sketch", answer=None, preview=True, plane="Top", draw=[{**hole, "diameter": "#bore * 2"}]); assert r["preview"]["dimensions"][0]["value"] == "#bore * 2" and js("mock.own") == 6, r; ok("an expression takes the longer way")
+
     # ---- change it ----
     size = next(d["id"] for d in r["dimensions"] if d["value"] == "12 mm")
     def stored(): return js(f"model_.get({json.dumps(base['feature_id'])}).constraints.find(c=>c.entityId==={json.dumps(size)}).parameters.at(-1).expression")

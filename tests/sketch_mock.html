@@ -41,7 +41,15 @@ class Tool{ // each class keeps its next step in onMouseClicked, as Onshape's do
   take(e){if(!Array.isArray(e.sketchPoint)||e.disableInferencing!==true)throw Error('bad call');return[...e.sketchPoint]}
   first(e){this.points=[this.take(e)];if(this.count===1)return this.commit();this.onMouseClicked=this.next}
   next(e){const p=this.take(e);if(this.reads_alt&&e.originalEvent.altKey)return;if(near(this.points.at(-1),p))return;this.points.push(p);if(this.points.length===this.count)this.commit()}
-  commit(){const c=this.c,p=this.points,k=!!c.featureModel.get('isConstruction');later(()=>{for(const e of this.make(p,'e'+seq++)){e.isConstruction=k;c.msg.entities.push(e)}});this.onMouseClicked=this.first}
+  // The ID is made here and sent, and the answer arrives later, as in Onshape.
+  commit(){const p=this.points;this.sendCreationMessage({sketchEntityId:'e'+seq++,isConstruction:!!this.c.featureModel.get('isConstruction'),make:id=>this.make(p,id)});this.onMouseClicked=this.first}
+  sendCreationMessage(m){const c=this.c;return new Promise(ok=>later(()=>{if(m.make)for(const e of m.make(m.sketchEntityId)){e.isConstruction=m.isConstruction;c.msg.entities.push(e)}
+    else{if(!m.entityIds.every(i=>c.has(i)))throw Error('no such shape');c.msg.constraints.push(con(m.type,[...m.entityIds.map((v,i)=>({parameterId:i?'localSecond':'localFirst',value:v})),{parameterId:'length',value:m.value,expression:mock.refuseSize?'99 mm':m.expression}]))}ok()}))}
+  size(label,type,value,expression,entityIds){if(label.length!==2||!label.every(Number.isFinite)||typeof value!=='number'||Math.abs(parseFloat(expression)/1000-value)>1e-9)throw Error('bad size');mock.own=(mock.own??0)+1;this.sendCreationMessage({type,value,expression,entityIds})}
+  addLengthDimensionToLine(at,v,x,id,previous){this.size(at,11,v,x,[id])}
+  addDiameterDimensionToCircle(at,v,x,id){this.size(at,25,v,x,[id])}
+  addRadiusDimensionToArc(at,v,x,id){this.size(at,24,v,x,[id])}
+  updateRectangleDimensions(at,v,x,wide,id){this.size(at,12,v,x,wide?[id+'.left',id+'.right']:[id+'.top',id+'.bottom'])}
 }
 const round=(id,c,r,arc)=>({entityId:id,centerId:id+'.center',...(arc?{startPointId:id+'.start',endPointId:id+'.end',startParam:0,endParam:1}:{}),isConstruction:false,geometry:shape('Circle',{radius:r,xCenter:c[0],yCenter:c[1],xDir:1,yDir:0,clockwise:false})});
 const TOOLS={

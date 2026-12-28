@@ -99,7 +99,7 @@
       if (items.length < limits[0] || items.length > limits[1] || new Set(items).size !== items.length) bad(what, `${c.type} takes ${limits[0] === limits[1] ? limits[0] : limits.join(" or ")} different items`);
       return { type: c.type, items };
     });
-    const sizes = steps.flatMap((s) => s.sizes.map(([parts, v]) => ({ items: parts.map((p) => (p ? `${s.key}.${p}` : s.key)), ...v })));
+    const sizes = steps.flatMap((s) => s.sizes.map(([parts, v]) => ({ items: parts.map((p) => (p ? `${s.key}.${p}` : s.key)), of: s.key, ...v })));
     sizes.push(...list("dimensions").map((d, i) => {
       const what = `dimensions[${i}]`, items = Array.isArray(d?.items) ? d.items.map((x) => item(x, what)) : bad(what, "needs items");
       if (!items.length || items.length > 2 || new Set(items).size !== items.length) bad(what, "takes one or two different items");
@@ -147,17 +147,11 @@
     command("START_SKETCH_TOOL", name);
     return c.getActiveCreationController() ?? stop("BRIDGE_ERROR", `Onshape did not start its ${name} function`);
   }
-  /// Waits until `list` has grown and is still, and returns what is new.
-  async function added(c, list, change) {
-    const before = new Set(live(c)[list].map((x) => x.entityId));
-    const result = await change();
-    let last = 0;
-    const fresh = await until(() => {
-      const now = live(c)[list].filter((x) => !before.has(x.entityId)), same = now.length > 0 && now.length === last;
-      last = now.length;
-      return same ? now : null;
-    }, 8000, 120);
-    return { fresh: fresh ?? [], result };
+  /// Makes a change and waits for the constraint it adds.
+  async function added(c, change) {
+    const before = new Set(live(c).constraints.map((x) => x.entityId));
+    await change();
+    return await until(() => { const now = live(c).constraints.filter((x) => !before.has(x.entityId)); return now.length ? now : null; }, 8000) ?? [];
   }
 
   // Onshape ignores a last point that is a few pixels from the one before, as if the hand had slipped.
@@ -167,23 +161,56 @@
     rectangle: (t, p) => { t.secondPoint = p; t.computeSecondCorner(); t.computeThirdCorner(); },
   };
 
-  async function draw(c, s) {
-    const count = s.shape === "rectangle" ? 4 : 1, t = tool(c, TOOL[s.shape]);
+  /// What a sketch function sends while `f` runs. Onshape makes the ID of a new shape itself and puts it in there,
+  /// so the next steps can refer to the shape without waiting for the answer. Onshape handles them in order.
+  function sentBy(t, f) {
+    const send = t.sendCreationMessage, sent = [];
+    if (typeof send !== "function") stop("BRIDGE_ERROR", "Onshape's sketch functions have changed");
+    t.sendCreationMessage = function (m, ...rest) { sent.push(m); return send.call(this, m, ...rest); };
+    try { f(); } finally { delete t.sendCreationMessage; }
+    return sent;
+  }
+
+  // Each shape's own functions for its size, with the value in the same message. `items` is what the dimension is stored on.
+  const between = (a, b) => a.map((x, k) => (x + b[k]) / 2), GAP = 0.01;
+  const OWN_SIZE = {
+    line: (t, id, p, d) => t.addLengthDimensionToLine(between(...p).map((x) => x + GAP), d.mm / 1000, d.text, id, null),
+    circle: (t, id, p, d) => t.addDiameterDimensionToCircle([p[1][0] + GAP, p[0][1] + GAP], d.mm / 1000, d.text, id),
+    arc: (t, id, p, d) => t.addRadiusDimensionToArc(p[2].map((x) => x + GAP), d.mm / 1000, d.text, id),
+    rectangle: (t, id, p, d) => {
+      const wide = d.items[0].endsWith(".bottom"), mid = between(...p);
+      t.updateRectangleDimensions(wide ? [mid[0], Math.min(p[0][1], p[1][1]) - GAP] : [Math.min(p[0][0], p[1][0]) - GAP, mid[1]], d.mm / 1000, d.text, wide, id);
+    },
+  };
+  const sizeItems = (s, id, d) => s.shape !== "rectangle" ? [id] : (d.items[0].endsWith(".bottom") ? ["left", "right"] : ["top", "bottom"]).map((k) => `${id}.${k}`);
+
+  /// Sends one shape and its own sizes. Returns the ID Onshape gave it.
+  function draw(c, s, sizes) {
+    const t = tool(c, TOOL[s.shape]), points = s.points.map(m2);
     c.featureModel.set("isConstruction", s.construction ? 1 : 0);
-    const { fresh } = await added(c, "entities", () => {
-      for (const [i, p] of s.points.entries()) {
+    const [message] = sentBy(t, () => {
+      for (const [i, p] of points.entries()) {
         if (typeof t.onMouseClicked !== "function") stop("BRIDGE_ERROR", `Onshape's ${s.shape} function has changed`);
-        if (s.points.slice(0, i).some((q) => t.distanceIsTooShort(m2(q), m2(p)))) {
-          if (i < s.points.length - 1) stop("REGEN_ERROR", `The ends of arc "${s.key}" are too close together at the current zoom, so Onshape ignores it.`);
-          FINISH[s.shape](t, m2(p));
+        if (points.slice(0, i).some((q) => t.distanceIsTooShort(q, p))) {
+          if (i < points.length - 1) stop("REGEN_ERROR", `The ends of arc "${s.key}" are too close together at the current zoom, so Onshape ignores it.`);
+          FINISH[s.shape](t, p);
           return t.commit();
         }
-        t.onMouseClicked({ sketchPoint: m2(p), disableInferencing: true, isPointerEvent: false, originalEvent: {} });
+        t.onMouseClicked({ sketchPoint: [...p], disableInferencing: true, isPointerEvent: false, originalEvent: {} });
       }
     });
+    const id = message?.sketchEntityId ?? stop("REGEN_ERROR", `Onshape did not draw ${s.shape} "${s.key}"`);
+    // The value of an expression is not known here, so those take the longer way.
+    for (const d of sizes) if (!d.expression) { OWN_SIZE[s.shape](t, id, points, d); d.stored_on = sizeItems(s, id, d); }
     c.clearSketchCreationController();
     c.featureModel.set("isConstruction", 0);
-    if (fresh.length !== count) stop("REGEN_ERROR", `Onshape did not draw ${s.shape} "${s.key}" (${fresh.length} of ${count} entities).`);
+    return id;
+  }
+  /// The names of a shape's parts, once Onshape has it.
+  async function drawn(c, s, id) {
+    const count = s.shape === "rectangle" ? 4 : 1, mine = () => live(c).entities.filter((x) => x.entityId === id || (count > 1 && x.entityId.startsWith(`${id}.`)));
+    const fresh = await until(() => { const now = mine(); return now.length >= count ? now : null; }, 8000);
+    if (fresh?.length !== count) stop("REGEN_ERROR", `Onshape did not draw ${s.shape} "${s.key}" (${mine().length} of ${count} entities).`);
     const ids = {}, e = fresh[0];
     if (s.shape === "rectangle") {
       const side = (k) => fresh.find((x) => x.entityId.endsWith(`.${k}`)) ?? stop("BRIDGE_ERROR", "The sides of the new rectangle could not be told apart");
@@ -195,6 +222,11 @@
       if (["circle", "arc"].includes(s.shape)) ids[`${s.key}.center`] = e.centerId ?? `${e.entityId}.center`;
     }
     return { ids, entities: fresh.map((x) => x.entityId) };
+  }
+  /// The dimension that a shape's own function added.
+  async function ownSize(c, d, before) {
+    const mine = (k) => !before.has(k.entityId) && constraintValue(k) && d.stored_on.every((id) => k.parameters.some((p) => p.value === id));
+    return (await until(() => live(c).constraints.find(mine), 8000))?.entityId ?? stop("REGEN_ERROR", `Onshape did not add the dimension on ${d.items.join(" and ")}`);
   }
 
   /// A point on an item, in metres, so that Onshape knows which side of it is meant.
@@ -213,23 +245,23 @@
     const items = [];
     for (const id of ids) items.push(await selected(c, id));
     c.clearSketchCreationController();
-    const { fresh } = await added(c, "constraints", () => { selectionList().reset(items); command("START_CONSTRAINT_TOOL", type.toUpperCase()); });
+    const fresh = await added(c, () => { selectionList().reset(items); command("START_CONSTRAINT_TOOL", type.toUpperCase()); });
     c.clearSketchCreationController();
     selectionList().reset([]);
     return fresh.length ? fresh.map((x) => x.entityId) : stop("REGEN_ERROR", `Onshape did not accept ${type} between these items`);
   }
 
-  /// Adds a dimension with Onshape's dimension function, then gives it the wanted value.
+  /// Adds a dimension with Onshape's dimension function. It starts with the value as drawn.
   async function dimension(c, d, ids) {
     const items = [];
     for (const id of ids) items.push([await selected(c, id), on(c, id)]);
     selectionList().reset([]);
-    const at = items.map(([, p]) => p), mid = at.length > 1 ? at[0].map((x, k) => (x + at[1][k]) / 2) : at[0], gap = 0.01;
+    const at = items.map(([, p]) => p), mid = at.length > 1 ? between(...at) : at[0], gap = GAP;
     const low = Math.min(...at.map((p) => p[1])), left = Math.min(...at.map((p) => p[0]));
     // Between two points, Onshape decides the direction by where the label is: below is horizontal, beside is vertical.
     const text = d.direction === "horizontal" ? [mid[0], low - gap] : d.direction === "vertical" ? [left - gap, mid[1]] : [mid[0] + gap, mid[1] + gap];
     const t = tool(c, "DIMENSION");
-    const { fresh } = await added(c, "constraints", async () => {
+    const fresh = await added(c, async () => {
       for (const [i, [selection, sketchPoint]] of items.entries()) {
         t.processSelection({ selection, sketchPoint: [...sketchPoint] });
         const known = () => { const e = i ? t.dimension?.secondEntity : t.dimension?.firstEntity; return e && (e.isPoint() || e.isLine() || e.isCircle()); };
@@ -241,17 +273,20 @@
     const made = fresh.find(constraintValue) ?? stop("REGEN_ERROR", `Onshape did not add the dimension on ${d.items.join(" and ")}`);
     t.closeEditBox();
     c.clearSketchCreationController();
-    await setValue(c, made.entityId, d);
     return made.entityId;
   }
   const same = (a, b) => String(a ?? "").replace(/\s+/g, "") === String(b ?? "").replace(/\s+/g, "");
-  async function setValue(c, id, want) {
-    const get = () => live(c).constraints.find((x) => x.entityId === id), k = get(), p = constraintValue(k ?? {})?.clone();
-    if (!p) stop("BRIDGE_ERROR", `Dimension ${id} has no value to set`);
-    if (same(p.expression, want.text)) return;
-    p.expression = want.text;
-    c.onConstraintParameterChanged(k, p);
-    if (!(await until(() => same(constraintValue(get())?.expression, want.text), 6000))) stop("REGEN_ERROR", `Onshape did not accept ${want.text} for dimension ${id}`);
+  /// Sends new values together, then waits until Onshape has them all.
+  async function setValues(c, wants) {
+    const get = (id) => live(c).constraints.find((x) => x.entityId === id), now = (w) => constraintValue(get(w.id) ?? {})?.expression;
+    for (const w of wants) {
+      const k = get(w.id), p = constraintValue(k ?? {})?.clone() ?? stop("BRIDGE_ERROR", `Dimension ${w.id} has no value to set`);
+      if (same(p.expression, w.text)) continue;
+      p.expression = w.text;
+      c.onConstraintParameterChanged(k, p);
+    }
+    const left = () => wants.filter((w) => !same(now(w), w.text));
+    if (!(await until(() => !left().length, 8000))) stop("REGEN_ERROR", `Onshape did not accept ${left().map((w) => `${w.text} for dimension ${w.id}`).join(", ")}`);
   }
 
   edits.edit_sketch = async (a) => {
@@ -273,11 +308,16 @@
         const left = () => { const f = live(c); return gone.filter((x) => f.entities.some((e) => e.entityId === x) || f.constraints.some((k) => k.entityId === x)); };
         if (!(await until(() => !left().length, 6000))) stop("REGEN_ERROR", `Onshape did not delete ${left().join(", ")}`);
       }
-      for (const s of sets) await setValue(c, s.id, s);
-      for (const s of steps) { const r = await draw(c, s); Object.assign(names, r.ids); made.entities.push(...r.entities); }
+      if (sets.length) await setValues(c, sets);
+      const earlier = new Set(live(c).constraints.map((k) => k.entityId));
+      const sent = steps.map((s) => [s, draw(c, s, sizes.filter((d) => d.of === s.key))]);
+      for (const [s, id] of sent) { const r = await drawn(c, s, id); Object.assign(names, r.ids); made.entities.push(...r.entities); }
+      for (const d of sizes) if (d.stored_on) d.id = await ownSize(c, d, earlier);
       for (const r of rules) made.constraints.push(...await constrain(c, r.type, r.items.map(real)));
-      for (const d of sizes) made.dimensions.push({ id: await dimension(c, d, d.items.map(real)), items: d.items, value: d.text });
-      await settled(400);
+      for (const d of sizes) d.id ??= await dimension(c, d, d.items.map(real));
+      await setValues(c, sizes);
+      made.dimensions.push(...sizes.map((d) => ({ id: d.id, items: d.items, value: d.text })));
+      await settled();
       const error = attempt(() => c.featureModel.getHasRegenError()) ? attempt(() => c.featureModel.get("regenErrorMsg")) || "Onshape could not solve this sketch" : null;
       if (error) stop("REGEN_ERROR", error);
       report = { names, ...made, ...definedness(c.featureModel) };
