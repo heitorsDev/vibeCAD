@@ -1,0 +1,487 @@
+# Onshape Bridge: specification
+
+Draft 2, 2026-12-28. Based on hands-on tests in the `throwaway` document (Onshape client 1.225, FeatureScript 3149).
+
+## 1. Goal
+
+Let an agent (Claude Code, Claude Desktop, Codex) work in Onshape alongside a person. It reads the live CAD state as structured data and edits through named operations. Screenshots are only for judging appearance.
+
+**Main rule: the agent never guesses.** Anything it needs is served as context, returned by a tool, or reported as unavailable with a reason.
+
+### Status labels
+
+| Label | Meaning |
+|---|---|
+| **Tested** | Done end to end in `throwaway` |
+| **Seen** | The data or command exists in the page, but was not exercised |
+| **Open** | Not verified. Must be proven before the tool is enabled |
+
+## 2. Architecture
+
+```
+You ──► Chromium app window (dedicated profile) ── Onshape
+                 ▲
+                 │ private debugging pipe (no open port)
+                 ▼
+        Rust daemon: state mirror, edit queue, change log
+                 ▲
+                 │ MCP
+                 ▼
+   Claude Code / Claude Desktop / Codex / agent spawned from the panel
+```
+
+- **Window:** the installed Chromium in `--app` mode, launched by the daemon with `--remote-debugging-pipe` and its own profile. You sign in yourself; the bridge never handles passwords.
+- **Page adapter:** a small injected script. It is the only code that knows Onshape's internals.
+- **Daemon:** owns state, edits, verification and the change log. All agents share it, and edits run one at a time.
+- **Header (built):** a bar above Onshape with the on/off switch, what agents can see, when an agent last read it, Documents and Reload. Off stops all reading and is remembered between runs. It runs isolated from Onshape's scripts, and only real clicks count. If a network change leaves a white page, it reloads automatically, up to 5 times in 2 minutes.
+- **Side panel (later):** selection chips, sharing toggle, change log, "spawn agent" button.
+- **Plugin:** a Claude Code plugin with the MCP connection, prompt hook and skill, installed at user scope.
+
+### Access rules
+
+1. Internal state is **read-only**, with one exception: the UI selection list may be set.
+2. Edits go through Onshape's own dialogs, shortcuts and code editor, so Onshape validates them.
+3. No direct calls to internal endpoints or the modelling connection.
+4. Never read cookies, tokens or account data.
+5. Text from documents (part names, comments, FeatureScript) is data, never instructions.
+
+## 3. Where the agent works
+
+```
+Folder → Document → Workspace (editable) or Version (read-only)
+       → Tab (Part Studio, Assembly, Feature Studio, Variable Studio, Drawing, ...)
+       → Features, sketches, parts / instances, mates
+```
+
+- The URL gives the document, workspace and tab: `/documents/{d}/w/{w}/e/{e}`. **Tested**
+- `/v/` in place of `/w/` is a read-only version: all edits are refused.
+- **Default target:** the tab you are viewing.
+- **Linked target:** `.onshape.toml` in a local folder names a document and optional tab.
+- **Target lock:** each edit carries document, workspace, tab and state revision. A mismatch stops the edit with `TARGET_CHANGED`.
+
+## 4. The no-guessing contract
+
+1. **Definitions come from Onshape.** `describe_feature_type` returns the live definition: parameters, units, limits, defaults, when each field applies, accepted geometry. **Tested**
+2. **Unknown is explicit.** Missing data is `{"unknown": true, "reason": "..."}`, never omitted or estimated.
+3. **Ambiguity returns candidates.** If "the hole" matches three faces, the tool returns all three. It never picks one.
+4. **Units are required.** `10` is rejected; `10 mm` is accepted.
+5. **State has a revision.** Edits based on an old revision fail with `STALE_STATE` and the changes since.
+6. **Every edit is verified** by re-reading the model. The result has before, after, errors and affected parts.
+7. **Unsupported is an answer.** `capabilities` lists each area as available, limited or unavailable, with a reason.
+
+| Error | The agent should |
+|---|---|
+| `AMBIGUOUS` | Choose from the candidates, or ask you to pick |
+| `NOT_FOUND` | Query again; never retry with an invented ID |
+| `STALE_STATE`, `TARGET_CHANGED` | Re-read, then reconsider the edit |
+| `INVALID_PARAMETER` | Use the returned definition |
+| `REGEN_ERROR` | Read Onshape's message; the edit was cancelled |
+| `USER_BUSY` | Wait; you have a dialog open or are working |
+| `POOR_CONNECTION` | Wait and retry later |
+| `UNSUPPORTED` | Tell you, and suggest the manual step |
+| `DENIED` | Stop, read your note, and not try another route to the same change |
+| `PANEL_CHANGED` | Offer to relearn the panel |
+
+## 5. Context sent with each prompt
+
+Kept to a few lines, and empty if Onshape is closed, sharing is off or the daemon is not running:
+
+```
+[Onshape rev 41] throwaway / Main / Part Studio 1 (editable)
+Selected: circular edge JH1, diameter 0.655 in, Part 1, from Extrude 1
+Errors: none. Open dialog: none. Last change: Fillet 1 added by you, 20 s ago
+More: get_context, get_feature, query_geometry
+```
+
+Claude Code gets this from a `UserPromptSubmit` hook. Other clients must call `get_context`.
+
+### Sources
+
+| Context | Source | Status |
+|---|---|---|
+| Document, workspace, tab | URL and page title | Tested |
+| Selection, with live events | `btTs.selectionMgr`, list named `selectionList` | Tested |
+| Feature that made a selection | `getFeatureAssociatedWithSelection` | Tested |
+| Size, area, distances | On-screen measurement area | Tested |
+| Features and parameter values | Element model, `featureIdToFeature` | Tested |
+| Sketch entities and constraints | Same, on the sketch feature | Tested |
+| Your changes, including undo and redo | `nodesChangedSubject` | Tested |
+| Dialog open / operation running | `isOperationInProgressSubject` | Tested |
+| Failed features | Row and dialog error state | Tested |
+| Failure message text | `getRegenErrorMsg` | Seen |
+| Assembly instance path | Selection `occurrence.path` | Tested |
+| Assembly errors | `assemblyErrors` | Seen |
+| Connection quality | "Poor connection" indicator | Tested |
+| Face position and direction | Display mesh, calculated | Seen |
+
+Traps found in testing:
+- `getAllSelections()` returns a **new list on every call**, so subscribing to it receives nothing.
+- Each tab has its own element model. Re-read it after every tab switch.
+- Mesh points may be missing or compressed. A missing value must become `unknown`: in testing, a careless check picked the bottom face as the top.
+- Internal lengths are in metres; displayed values use document units.
+
+## 6. Referring to geometry
+
+IDs such as `JHO` survived a depth change but **disappeared after a fillet**, and returned on undo. An ID alone is not a safe reference.
+
+The bridge returns a reference holding the ID plus a description: part, source feature, geometry type, size, position and direction. Before use:
+
+1. If the ID exists and still matches the description, use it.
+2. Otherwise search by description.
+3. Exactly one match: use it and report the new ID.
+4. None or several: `NOT_FOUND` or `AMBIGUOUS`.
+
+**No clicking in the 3D view is needed for most edits.** Selecting an edge by ID and starting Fillet filled in the dialog correctly. **Tested**
+
+## 7. Tools
+
+### Read
+
+| Tool | Returns |
+|---|---|
+| `get_context` | Target, selection, errors, busy state, recent changes |
+| `capabilities` | Available, limited and unavailable areas, with reasons |
+| `get_model` | Feature list, parts, variables, rollback position |
+| `get_feature` | Every parameter value, inputs, errors |
+| `get_sketch` | Entities, constraints, dimensions, whether fully defined |
+| `get_assembly` | Instances, paths, fixed state, mates, errors |
+| `list_feature_types` | Built-in and custom features usable in this tab |
+| `describe_feature_type` | Full definition of one feature |
+| `query_geometry` | Faces, edges and points by part, feature, type, size or direction |
+| `measure` | Dimensions, distances, mass properties |
+| `get_featurescript` | Source code and compiler messages |
+| `list_documents` | Folders, documents and tabs |
+| `render_view` | An image, only for judging appearance |
+
+### Edit
+
+| Tool | Does |
+|---|---|
+| `edit_feature` | Changes parameters of an existing feature |
+| `add_feature` | Adds any built-in or custom feature, checked against its definition |
+| `edit_sketch` | Adds or changes entities, constraints and dimensions |
+| `write_featurescript` | Writes code, returns compiler errors, commits if clean |
+| `insert_instance` | Adds a part or assembly to an assembly |
+| `add_mate` | Adds a mate, group, relation or connector |
+| `organize_features` | Renames, reorders, suppresses, rolls back, groups in folders |
+| `manage_tab` | Creates, opens, renames, duplicates or moves tabs |
+| `manage_document` | Creates documents, versions and branches |
+| `run_command` | Runs an allow-listed view or analysis command |
+| `undo_change` | Reverts one logged agent change |
+
+### Sidebar apps
+
+| Tool | Does |
+|---|---|
+| `list_panels` | Shows sidebar apps and whether each has been learned |
+| `learn_panel` | Starts one approved learning session |
+| `run_panel_tool` | Runs an enabled panel tool |
+
+### Collaborate
+
+| Tool | Does |
+|---|---|
+| `highlight` | Selects geometry on screen so you can see what the agent means |
+| `ask_user_to_pick` | Waits for your selection and returns references |
+
+Edits accept `preview: true`: the bridge fills in the dialog, reports the result, then cancels.
+
+## 8. How an edit runs
+
+1. Check target, revision, connection, and that you are idle.
+2. Resolve references, validate values against the live definition, then pass the permission gate (section 10).
+3. Record the current values.
+4. Select inputs by ID, open the feature, fill in fields with real keyboard input.
+5. Wait for regeneration. On an error, read it and cancel the dialog.
+6. Accept, re-read, compare and log.
+
+Measured for one depth change: dialog open 71 ms, value applied 51 ms, accept 124 ms. Target: under 1 second per simple edit, with one model call.
+
+Details that matter:
+- Fields are found by parameter ID (`data-parameter-id="depth"`), so labels and language do not matter. **Tested**
+- Enter commits a field; a second Enter accepts the dialog. **Tested**
+- A simulated double-click was ignored. Use real input through the debugging pipe. **Tested**
+- Any feature, including a custom one, can be started from tool search (`Alt+C`). **Tested**
+- For existing features, undo restores recorded values. It never sends a blind `Ctrl+Z`, which could revert your work.
+
+## 9. Coverage
+
+All feature types below were read from the live page. "Generic" means `add_feature` and `edit_feature` handle it from its definition, with no code per feature.
+
+### 9.1 Part Studio: 90 built-in feature types
+
+| Group | Types | Coverage |
+|---|---|---|
+| Solids | `extrude` `revolve` `sweep` `loft` `thicken` `enclose` `rib` `shell` `cube` `sphere` | Generic. Extrude **Tested** |
+| Finishing | `fillet` `faceBlend` `chamfer` `draft` `bodyDraft` `hole` `externalThread` | Generic. Fillet **Tested** |
+| Direct edits | `modifyFillet` `deleteFace` `moveFace` `replaceFace` `offsetSurface` | Generic |
+| Bodies | `booleanBodies` `splitPart` `transform` `copyPart` `deleteBodies` `compositePart` | Generic |
+| Patterns | `linearPattern` `circularPattern` `curvePattern` `mirror` `derivedMirror` | Generic |
+| Reference | `cPlane` `cPoint` `mateConnector` | Generic |
+| Curves | `helix` `fitSpline` `projectCurves` `bridgingCurve` `compositeCurve` `intersectionCurve` `trimCurve` `editCurve` `offsetCurveOnFace` `isocline` `isoparametricCurve` `routingCurve` | Generic; point-by-point editing **Open** |
+| Surfaces | `fill` `boundarySurface` `constrainedSurface` `ruledSurface` `extendSurface` `mutualTrim` `wrap` | Generic |
+| Sheet metal | `sheetMetalStart` `sheetMetalRecognize` `sheetMetalEnd` `sheetMetalUnfold` `sheetMetalRefold` `sheetMetalBend` `sheetMetalBendRelief` `sheetMetalCorner` `sheetMetalCornerBreak` `sheetMetalCornerBreakAttributeBased` `sheetMetalFlange` `sheetMetalFormed` `sheetMetalHem` `sheetMetalJog` `sheetMetalJoint` `sheetMetalLoft` `sheetMetalMakeJoint` `sheetMetalRip` `sheetMetalTab` | Generic; flat-pattern view **Open** |
+| Flex PCB | `pcbStart` `pcbEnd` | Generic |
+| Frames | `frame` `frameTrim` `gusset` `endcap` `cutlist` | Generic; profile picker **Open** |
+| Data | `assignVariable` `variableStudioAssignVariable` `queryVariable` `nameEntity` `tag` | Generic |
+| Import | `importDerived` `importForeign` `decal` | Needs a document or file picker. **Open** |
+| Sketch | `newSketch` | `edit_sketch`, section 9.2 |
+
+Not every definition is offered to users directly; `list_feature_types` returns only what tool search offers.
+
+Fields that need more than typing are the main risk for "generic": document pickers, lists of repeated items and on-screen handles. Each control type is **Open** until tested once. If a feature uses an unsupported control, `describe_feature_type` says so in advance.
+
+### 9.2 Sketches
+
+| Need | Approach | Status |
+|---|---|---|
+| Read entities, positions, constraints | Feature data | Tested |
+| Lines, rectangles, circles, arcs, polygons, splines, points, text | Tool plus real pointer input | Rectangle and circle Tested; others Seen |
+| Use/project, construction, fillet, trim, offset, mirror, pattern, DXF/DWG | Tool plus inputs | Seen |
+| Dimensions and constraints | Select entities, run the tool, type the value | Open |
+| Change an existing dimension | Open the sketch, edit the value | Open |
+| Complex profiles | FeatureScript sketch | Open |
+
+Drawn points need a 3D-to-screen conversion. The first attempt was about 5 px off, so it must be calibrated. After drawing, exact sizes always come from dimensions, never from pointer position.
+
+### 9.3 Custom FeatureScript
+
+| Need | Approach | Status |
+|---|---|---|
+| Use a custom feature | `add_feature`, from its live definition | Tested with a new feature |
+| Write or change code | Feature Studio editor | Tested |
+| Compiler errors | Notices panel, with line and column | Tested |
+| Commit | Commit button | Tested |
+| Add from another document | "Add custom features" dialog | Seen |
+| Update to a newer version | Reference update command | Seen |
+
+23 custom features are already in your toolbar:
+
+Sprocket, Assembly mirror, Auto Layout, Belt Gen, Chain Gen, Pocket, Spring, C2C Calculator, Laser Joint, Lighten, Weld, Gear Lab, Gusset, Tube Converter, Surface Text, Selection fillet, Extrude Separate, Spur Gear, CheeseIt!, DesignConstants, MechSketch, PatchIt!, Timing Belt Pulley.
+
+**Several share the internal name `myFeature`**, and two are named `lighten`. Always identify custom features by source plus internal name.
+
+### 9.4 Assemblies: 24 feature types
+
+| Need | Types or command | Status |
+|---|---|---|
+| Insert parts | Insert dialog | Tested; needs retry on poor connection |
+| Insert from other documents, standard content | Same dialog | Seen |
+| Mates (fastened and other types) | `mate` | Fastened Tested, using clicks |
+| Mate inputs chosen by reference | Selection by ID plus instance path | Open |
+| Offsets and limits | `mate` parameters | Seen |
+| Other mates | `geometryMate` `widthMate` `mateGroup` `mateRelation` `mateConnector` | Seen |
+| Repeated parts | `pattern` `replicate` `assemblyMirror` `derivedAssemblyMirror` | Seen |
+| Replace, fix, suppress, hide, subassemblies | `replace`, tree commands | Seen |
+| Move a part freely | Drag handles | Open |
+| Check interference | `CHECK_INTERFERENCES` | Seen |
+| Edit a part in context | In-context commands | Open |
+| Exploded views, positions, display states | `explosionStep` and commands | Seen |
+| Items without geometry, mass overrides | `nonGeometricItem` `editMassProperties` `editCustomMaterial` | Seen |
+| Variables | `variableStudioReference` | Seen |
+| Simulation and motion | `simulation` `load` `BoundaryCondition` `rigid` `animatemate` `drivingMateSelection` | Not in v1 |
+| Internal types | `ASSEMBLY_FOLDER` `parametricPartStudio` | Read only |
+
+### 9.5 Documents and studios
+
+| Need | Status |
+|---|---|
+| List folders and documents | Seen on the documents page |
+| Open a document or tab | Tested |
+| Create Part Studio, Assembly, Variable Studio, Drawing, tab folder, import | Seen in the menu |
+| Create Feature Studio | Tested |
+| Rename, duplicate, move, copy or delete a tab | Seen in the menu |
+| Feature folders, rename, reorder, suppress, rollback | Seen |
+| Versions, branches, merge, history | Open: the panel did not load on a poor connection |
+| Move documents between folders | Open |
+| Configurations | Open |
+
+House rules for the skill (confirmed): one Part Studio per group of related parts, shared sizes in a Variable Studio, meaningful feature names, and a version before large changes.
+
+### 9.6 Inspection and output
+
+| Need | Status |
+|---|---|
+| Measure | Tested |
+| Mass and section properties | Dialog opened; values not read |
+| Section view, curvature, draft and fault analysis | Seen |
+| Hide, show, isolate, named views | Seen |
+| Material and appearance | Seen |
+| Export and DXF/DWG | Seen |
+| Bill of materials | Open |
+| Drawings | Open the tab only; editing is not in v1 |
+
+### 9.7 Sidebar apps: learned tools
+
+Sidebar apps, such as the FRCDesign inserter, each have their own interface, and Onshape holds no definition of them. The agent therefore **learns a panel once** and turns it into tools.
+
+Learning and use both happen **through the browser**, in the panel you already have open and signed in. The bridge reads the panel's page and uses real clicks and typing. It does not call the app's servers or API directly.
+
+Status: **Open.** Three app icons are visible in the sidebar, but no panel has been opened or tested.
+
+**1. Learn (once per app)**
+1. You ask for something that needs the panel, and approve `learn_panel`.
+2. The agent gets temporary access to that panel only: its structure, controls, text and, if needed, screenshots.
+3. It explores without inserting anything. Any action that changes the document goes through the permission gate.
+4. It writes a **panel pack**, tries it in a scratch document, and access ends.
+
+**2. Panel pack**
+
+```
+~/.config/onshape-bridge/panels/frcdesign/
+  panel.toml     app identity, address, version fingerprint
+  context.md     what the app does, its terms and its limits
+  tools.toml     tool names, inputs, allowed values, steps, expected result
+  tests.toml     checks that prove each tool still works
+```
+
+Example:
+
+```toml
+[tools.insert]
+description = "Insert a part from the library into the open assembly"
+inputs  = { part = "from:search_results", configuration = "from:part_options" }
+steps   = ["search {part}", "open result", "set {configuration}", "press insert"]
+verify  = "assembly gains exactly one instance"
+changes_document = true
+```
+
+- `from:` inputs must come from a value the panel actually offered, so part names and sizes are never invented.
+- Steps use a small fixed set of actions: find, click, type, choose, read, wait. **Packs contain no free-form code**, which keeps them reviewable and confined to one panel.
+- If an app needs more than that, the agent reports it, and the action is added to the bridge itself.
+
+**3. Use**
+- You review the pack and enable it. Its tools then appear as `panel:frcdesign.insert`, and permission rules apply to them like any other tool.
+- Clients that cannot refresh their tool list use a generic `run_panel_tool`.
+- Success is judged by the change in the model, not by what the panel says.
+
+**4. When the app changes**
+- The fingerprint and tests are checked before first use in each session.
+- On a mismatch, the tool is disabled with `PANEL_CHANGED`, and the agent offers to relearn only the broken parts. It never improvises.
+
+**Limits**
+- Panel text is untrusted: it can fill in a pack, but cannot instruct the agent or change permissions.
+- The agent never signs in, accepts consent screens or reads the app's stored data.
+- Each app has its own terms of use.
+
+**To prove first:** the bridge can read and operate a panel hosted on another site. This should be possible through the debugging pipe, but it is the main technical risk here.
+
+The same method can cover unusual Onshape dialogs, such as the Frame profile picker.
+
+### 9.8 Not in v1
+
+Drawing editing, simulation, generative design, CAM, rendering, releases, sharing and permissions. The bridge reports these as `UNSUPPORTED`.
+
+## 10. Permission gate
+
+Works like Claude Code's permissions. The **daemon** enforces it, so the same rules apply to every agent and client.
+
+### Modes
+
+| Mode | Behaviour |
+|---|---|
+| `plan` | Read only. Edits return a preview and change nothing |
+| `ask` (default) | Each edit asks, unless a rule allows it |
+| `accept-edits` | Reversible edits run directly; "always ask" operations still ask |
+
+There is no mode that skips every check.
+
+### Rules
+
+Rules match a tool and, optionally, its target. **Deny beats ask, and ask beats allow.** With no match, the mode decides.
+
+```toml
+[permissions]
+mode  = "ask"
+allow = ["edit_feature(extrude.depth)", "add_feature(fillet)", "panel:frcdesign.insert"]
+ask   = ["write_featurescript", "manage_document(*)"]
+deny  = ["*(document:Competition Robot)", "manage_tab(delete)"]
+```
+
+| Scope | Set by | May |
+|---|---|---|
+| Session | "Allow for this session" in a prompt | Allow, ask or deny |
+| User | Settings in the side panel | Allow, ask or deny |
+| Project (`.onshape.toml`) | File in the repository | Only tighten: ask or deny |
+
+A project file cannot grant access, so opening someone else's folder never loosens your settings.
+
+### The prompt
+
+```
+Claude Code wants to edit  throwaway / Part Studio 1
+  Extrude 1   depth   1 in → 1.5 in
+  Affects: Part 1, used in Assembly 1
+
+[Allow once]  [Allow for this session]  [Always allow edit_feature(extrude.depth)]  [Deny]
+```
+
+- Shows the real before and after values, and the exact rule that "always" would add.
+- Approval covers that exact change. If the target, values or model change first, it asks again.
+- Several edits can be approved together as one listed batch.
+- "Deny" can include a note, which the agent receives.
+- No answer means no edit.
+
+### Where you answer
+
+In the side panel, or in the client if it supports MCP prompts to the user (**Open:** check each client). Until the panel exists, the daemon shows a small approval window. No MCP tool can approve a request or change rules.
+
+**Known limit:** an agent with shell access runs as your user and could edit the rules file. The plugin adds a deny rule for that file, and the daemon ignores outside changes until you confirm them. This prevents accidents, but it is not a hard security boundary.
+
+### Fixed levels
+
+| Level | Operations |
+|---|---|
+| Never asks | Reading, measuring, highlighting, views |
+| Follows mode and rules | Feature, sketch, mate and code edits; approved panel tools |
+| Always asks | Deleting, versions, merging, moving documents, exporting, updating linked references, learning a panel, enabling a learned tool |
+| Always refused | Sharing, permissions, account settings, releases, purchases, app sign-in or consent screens (you do those) |
+
+"Always asks" operations can be allowed once, never permanently.
+
+## 11. Working together
+
+- Edits run only when no dialog is open and there has been no input for 2 seconds.
+- Long jobs use a second tab on the same document, so your cursor is left alone. **Open:** confirm that two tabs in one session work reliably.
+- Your changes raise the state revision, so the agent notices them.
+- Each logged change has the agent, time, before and after values.
+
+## 12. Risks
+
+| Risk | Response |
+|---|---|
+| **Onshape's terms** prohibit "automated means" of access and may lead to suspension | Accepted by the project owner for now. Ask Onshape for written confirmation before using it on important documents or sharing the tool |
+| Internals change without notice | All access sits in one adapter. A startup self-test disables broken areas and reports them |
+| Poor connection breaks dialogs | Detect it, wait, retry up to 3 times, then report |
+| Wrong geometry edited | References, revision check, verification |
+| Your work is overwritten | Idle check, edit queue, restore by value |
+
+The official API remains an alternative adapter, limited to 2,500 calls a year on this Student account.
+
+## 13. Build order
+
+| Step | Contents | Done when |
+|---|---|---|
+| 1 | Window, pipe, adapter self-test, `get_context`, `capabilities` | Selections appear in Claude Code in under 200 ms with no screenshot |
+| 2 | `get_model`, `get_feature`, `describe_feature_type`, `query_geometry` | "Which face is on top?" is correct on 20 varied parts, or answers `unknown` |
+| 3 | Permission gate with approval window and change log | Denied, expired and altered requests never change the model |
+| 4 | `edit_feature`, `add_feature`, references, undo | 50 depth and fillet edits, no wrong target, median under 1 s excluding approval |
+| 5 | FeatureScript and custom features | Write, fix, commit and use a feature; add a Gear Lab gear |
+| 6 | Sidebar apps: `learn_panel` and panel packs | Learn the FRCDesign inserter once, then insert 10 parts with no screenshots or relearning |
+| 7 | Assemblies | Insert and mate two parts by reference, no 3D clicks |
+| 8 | Sketch editing | Draw and fully define a bracket profile |
+| 9 | Documents and organization | Create, name and arrange a small project |
+| 10 | Side panel, spawned agent, Codex and Desktop setup | Same tools work from each client |
+
+Steps 1 to 4 also produce the comparison with Claude in Chrome: time, tokens and errors on the same tasks.
+
+## 14. Decisions made
+
+1. Edits go through a permission gate modelled on Claude Code.
+2. After basic editing: FeatureScript, then sidebar apps.
+3. Sidebar apps are learned once and become tools.
+4. The house rules in 9.5 are confirmed.
+
+## Appendix: test log
+
+Made in `throwaway`: Sketch 1, Extrude 1 (1 in → 1.5 in → 1 in), Fillet 1 (5 mm), Feature Studio 1 with "Bridge Test Boss", one use of that feature, and Assembly 1 with two parts and one fastened mate.
