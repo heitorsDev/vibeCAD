@@ -1,0 +1,85 @@
+<!doctype html><title>Doc A | Part Studio 1</title>
+<!-- A stand-in for a Part Studio with Onshape's sketch functions. Names, call order and data shapes were read in
+     Onshape's page script (client 1.225). It proves the bridge's own steps, not that Onshape still works this way.
+     It solves nothing beyond setting a radius, a width or a height. -->
+<style>body{margin:0;height:900px}.navbar{height:30px}#app{position:absolute;top:80px;width:600px;height:500px}</style>
+<nav class="navbar fixed-top"></nav><div id="app"></div>
+<script>
+const subject=()=>{const f=new Set();return{subscribe(g){f.add(g);return{unsubscribe:()=>f.delete(g)}},fire(v){f.forEach(g=>g(v))}}};
+window.mock={input:0,refuseSize:false,refuseConstraint:false,unsolvable:false,log:[]};
+for(const k of ['mousedown','keydown','wheel'])document.addEventListener(k,e=>{if(k==='keydown'||document.querySelector('#app').contains(e.target))mock.input++},true);
+const app=document.querySelector('#app'),changed=subject(),listeners={},model_=new Map();let seq=1,busy=0;
+const list={_listName:'selectionList',items:[],eventObservable:subject(),toArray(){return this.items},reset(x){this.items=[...x];this.eventObservable.fire()}};
+const later=f=>setTimeout(()=>{f();changed.fire()},60);
+// ---- model ----
+const node=(id,name,type)=>({id,attributes:{name},getIsFeature:()=>true,getIsFolder:()=>false,getFeatureId:()=>id,getNodeId:()=>'N'+id,getFeatureType:()=>type,getIsSuppressed:()=>false,isHidden:()=>false,getRegenErrorMsg:()=>null,
+  get(k){return this.attributes[k]},getSelection:()=>({selectionId:'P'+id,getDeterministicId:()=>'P'+id})});
+let nodes=[node('ORIGIN','Origin','origin'),node('TOP','Top','defaultPlane'),node('FRONT','Front','defaultPlane')];
+const FACE={JF1:{bodyId:'JB',bodyMetaData:{name:'Part 1'},kind:'isPlanarFace',geometries:[{}],featureIds:[]},JC1:{bodyId:'JB',bodyMetaData:{name:'Part 1'},kind:'isCylinder',geometries:[{}],featureIds:[]}};
+const studio={bodyComponent:{idToMetaData:FACE,getBodyIds:()=>['JB']},retrieveBodyMetaData:()=>({id:'JB',name:'Part 1',isSolidBody:()=>true,bounds:{min:[0,0,0],max:[.1,.1,.1]}}),getEntityBounds:()=>({min:[0,0,0],max:[.1,.1,0]})};
+let controller=null;
+const local=id=>'S:'+id;
+const manager={retrieveSketchEntityDeterministicId:(f,id)=>controller&&controller.has(id)?local(id):null};
+const viewer={getModelViewManagers:()=>({modelViewManagers:{a:{displayedPartStudio:studio}},getManager:()=>manager}),getSketch:()=>controller?.ready?{getId:()=>controller.id}:null};
+const partStudio={isAssembly:()=>false,isPartStudio:()=>true,numberOfDefaultFeaturesInPartStudio:3,viewer,getNodes:()=>nodes,featureIdToFeature:model_,getNodeModelFromFeatureId:id=>nodes.find(n=>n.id===id),
+  nodesChangedSubject:changed,isOperationInProgressSubject:subject(),computedDataProcessedSubject:subject(),regenErrors:{errors:[]}};
+// ---- sketch ----
+const copy=f=>({...f,entities:f.entities.map(e=>({...e,geometry:{...e.geometry}})),constraints:f.constraints.map(c=>({...c,parameters:c.parameters.map(param)}))});
+const param=p=>({...p,getMessageName:()=>'bsedit.GBTMParameter',clone(){return param(this)}});
+const shape=(type,g)=>({getMessageName:()=>'bsedit.GBTCurveGeometry'+type,...g});
+const line=(id,a,b)=>{const l=Math.hypot(b[0]-a[0],b[1]-a[1]);return{entityId:id,startPointId:id+'.start',endPointId:id+'.end',startParam:0,endParam:l,isConstruction:false,geometry:shape('Line',{pntX:a[0],pntY:a[1],dirX:(b[0]-a[0])/l,dirY:(b[1]-a[1])/l})}};
+const con=(type,parameters=[])=>({entityId:'C'+seq++,constraintType:type,parameters:parameters.map(param)});
+const near=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])<5e-4;
+class Tool{ // each class keeps its next step in onMouseClicked, as Onshape's do
+  constructor(c){this.c=c;this.points=[];this.onMouseClicked=this.first}
+  take(e){if(!Array.isArray(e.sketchPoint)||e.disableInferencing!==true)throw Error('bad call');return[...e.sketchPoint]}
+  first(e){this.points=[this.take(e)];if(this.count===1)return this.commit();this.onMouseClicked=this.next}
+  next(e){const p=this.take(e);if(this.reads_alt&&e.originalEvent.altKey)return;if(near(this.points.at(-1),p))return;this.points.push(p);if(this.points.length===this.count)this.commit()}
+  commit(){const c=this.c,p=this.points,k=!!c.featureModel.get('isConstruction');later(()=>{for(const e of this.make(p,'e'+seq++)){e.isConstruction=k;c.msg.entities.push(e)}});this.onMouseClicked=this.first}
+}
+const round=(id,c,r,arc)=>({entityId:id,...(arc?{startPointId:id+'.start',endPointId:id+'.end',startParam:0,endParam:1}:{}),isConstruction:false,geometry:shape('Circle',{radius:r,xCenter:c[0],yCenter:c[1],xDir:1,yDir:0,clockwise:false})});
+const TOOLS={
+  LINESEGMENT:class extends Tool{count=2;make([a,b],id){return[line(id,a,b)]}},
+  RECTANGLE_TWO_CORNERS:class extends Tool{count=2;reads_alt=true;make([a,b],id){return[line(id+'.bottom',a,[b[0],a[1]]),line(id+'.top',[a[0],b[1]],b),line(id+'.left',a,[a[0],b[1]]),line(id+'.right',[b[0],a[1]],b)]}},
+  CIRCLE_CENTER_RADIUS:class extends Tool{count=2;make([a,b],id){return[round(id,a,Math.hypot(b[0]-a[0],b[1]-a[1]))]}},
+  ARC_START_END_RADIUS:class extends Tool{count=3;make([a,b],id){return[round(id,[(a[0]+b[0])/2,(a[1]+b[1])/2],Math.hypot(b[0]-a[0],b[1]-a[1])/2,true)]}},
+  POINT:class extends Tool{count=1;make([a],id){return[{entityId:id,isConstruction:false,geometry:shape('Point',{x:a[0],y:a[1]})}]}},
+  DIMENSION:class{
+    constructor(c){this.c=c;this.dimension={}}
+    processSelection({selection,sketchPoint}){if(!selection||!sketchPoint)throw Error('bad selection');const id=selection.selectionId.replace(/^S:/,''),e=this.c.msg.entities.find(x=>x.entityId===id),k=!e||/\.(start|end|center)$/.test(id)?'point':e.geometry.radius?'circle':'line';
+      const x={id,type:'unknown',isPoint(){return this.type==='point'},isLine(){return this.type==='line'},isCircle(){return this.type==='circle'}};this.dimension[this.dimension.firstEntity?'secondEntity':'firstEntity']=x;setTimeout(()=>x.type=k,80)}
+    onMoveDimension({sketchPoint}){this.label=sketchPoint}
+    commit(){const {firstEntity:a,secondEntity:b}=this.dimension;if(!this.label||!a||[a,b].some(x=>x&&x.type==='unknown'))throw Error('too early');const c=this.c;
+      later(()=>c.msg.constraints.push({...con(b?12:a.isCircle()?25:11,[{parameterId:'localFirst',value:a.id},...(b?[{parameterId:'localSecond',value:b.id}]:[]),{parameterId:'length',expression:'99 mm'}])}));this.dimension={}}
+    closeEditBox(){}},
+};
+class Sketch{
+  constructor(id,msg,fresh){this.id=id;this.fresh=fresh;this.activeElementId='a1';this.viewer=viewer;this.msg=copy(msg);const self=this,a={isConstruction:0};
+    this.featureModel={get:k=>k==='featureMsg'?{entities:self.msg.entities.slice(),constraints:self.msg.constraints.slice()}:k==='featureId'?id:a[k],set:(k,v)=>{a[k]=v},getHasRegenError:()=>mock.unsolvable,
+      constraintGraph:{getEntityStatus:i=>self.has(i)?(self.msg.constraints.some(c=>c.constraintType===4)?3:1):0,isEntityFreeToMove(i){return this.getEntityStatus(i)!==3}}};
+    setTimeout(()=>{this.ready=true},100);app.innerHTML='<div class="feature-dialog-main"><span class="ns-dialog-title">Sketch</span></div>'}
+  has(i){return this.msg.entities.some(e=>[e.entityId,e.startPointId,e.endPointId,e.entityId+'.center'].includes(i))}
+  isSketchFeatureController(){return true}
+  getActiveCreationController(){return this.tool??null}
+  clearSketchCreationController(){this.tool=null}
+  start(name){this.tool=new TOOLS[name](this)}
+  constrain(type){const ids=list.items.map(s=>s.selectionId);mock.log.push([type,ids]);if(mock.refuseConstraint)return;if(!ids.length)throw Error('nothing selected');later(()=>this.msg.constraints.push(con({FIX:16,COINCIDENT:1,HORIZONTAL:4}[type]??2,ids.map((v,i)=>({parameterId:i?'localSecond':'localFirst',value:v})))))}
+  deleteSketchEntities(ids){later(()=>{this.msg.entities=this.msg.entities.filter(e=>!ids.includes(e.entityId));this.msg.constraints=this.msg.constraints.filter(c=>!ids.includes(c.entityId)&&!c.parameters.some(p=>ids.some(i=>String(p.value).startsWith(i))))})}
+  onConstraintParameterChanged(c,p){if(mock.refuseSize)return;later(()=>{const mine=this.msg.constraints.find(x=>x.entityId===c.entityId);mine.parameters=mine.parameters.map(x=>x.parameterId===p.parameterId?p:x);
+    const m=/^([\d.]+) mm$/.exec(p.expression),e=this.msg.entities.find(x=>x.entityId===mine.parameters[0].value);if(m&&e?.geometry.radius&&mine.constraintType===25)e.geometry.radius=m[1]/2000})}
+}
+const features={getActiveFeatureController:()=>controller,
+  commitOrCancelAnyPendingEditsAndCloseFeatureDialog(how){if(!controller)return;const c=controller;controller=null;app.innerHTML='';mock.closed=how;if(![0,1].includes(how))throw Error('bad code');
+    later(()=>{if(how===1){model_.set(c.id,{featureType:'newSketch',parameters:[],...copy(c.msg)});if(c.fresh)nodes.push(node(c.id,'Sketch '+nodes.length,'newSketch'))}})},
+  sendRenameMsg(m){if(m.nodeId!=='N'+m.featureId||m.elementId!=='a1')throw Error('bad rename');later(()=>{nodes.find(n=>n.id===m.featureId).attributes.name=m.newName})}};
+const commands={START_SKETCH_TOOL:'command:startSketchTool',START_CONSTRAINT_TOOL:'command:startConstraintTool',CREATE_FEATURE:'command:createFeature',OPEN_FEATURE_WITH_ID:'command:openFeatureWithId'};
+const run={[commands.START_SKETCH_TOOL]:n=>controller.start(n),[commands.START_CONSTRAINT_TOOL]:n=>controller.constrain(n),
+  [commands.CREATE_FEATURE]:t=>{mock.plane=list.items.map(s=>s.selectionId);if(t!=='newSketch'||mock.plane.length!==1)throw Error('no plane');controller=new Sketch('F'+seq++,{entities:[],constraints:[]},true)},
+  [commands.OPEN_FEATURE_WITH_ID]:id=>{controller=new Sketch(id,model_.get(id),false)}};
+const SPEC={gbtSpec:{featureType:'newSketch',parameters:[]},getDisplayName:()=>'Sketch',getNamespace:()=>''};
+window.btTs={commands,getCommandDispatcher:()=>({trigger:(c,...a)=>{if(!run[c])throw Error('unknown command '+c);run[c](...a)}}),
+  selectionMgr:{getAllSelectionLists:()=>[list],getElementModelForUsage:()=>partStudio},
+  selection:{createSelectionFromDeterministicId:id=>{const m=FACE[id];return{selectionId:id,...(m?{isFace:()=>true,[m.kind]:()=>true,getPlanarNormal:()=>[0,0,1]}:{})}}},
+  elements:{featureSpecs:{FeatureSpecManager:{getSingleton:()=>({getFeatureSpecSetForCurrentElement:()=>({getSpecs:()=>[SPEC]})})}}},
+  injector:{ElementService:{getDocumentController:()=>({getActiveFeatureListController:()=>features})}}};
+</script>

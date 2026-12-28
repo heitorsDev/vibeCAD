@@ -1,0 +1,304 @@
+  // ---- sketches (part of page.js, which shares its helpers) ----
+  // Nothing here clicks or types. Shapes, constraints and sizes go to Onshape's own sketch functions as exact
+  // coordinates, and Onshape solves the sketch. Those functions were read in its page script (client 1.225).
+  const TO_MM = { mm: 1, millimeter: 1, cm: 10, centimeter: 10, m: 1000, meter: 1000, in: 25.4, inch: 25.4, '"': 25.4, ft: 304.8, foot: 304.8 };
+  const DEGREES = { deg: 1, degree: 1, "°": 1, rad: 180 / Math.PI, radian: 180 / Math.PI };
+  const bad = (what, why) => stop("INVALID_PARAMETER", `${what}: ${why}`);
+  /// "10 mm" as { mm: 10 }, "30 deg" as { deg: 30 }, an expression as { expression: true }.
+  function size(text, what) {
+    const t = String(text ?? "").trim();
+    const m = t.match(/^(-?\d*\.?\d+)\s*([a-z"°]+?)s?$/i), unit = m?.[2].toLowerCase();
+    if (m && TO_MM[unit]) return { mm: m[1] * TO_MM[unit], text: t };
+    if (m && DEGREES[unit]) return { deg: m[1] * DEGREES[unit], text: t };
+    if (/#\w/.test(t) || (/[-+*/(]/.test(t) && HAS_UNIT.test(t))) return { expression: true, text: t };
+    return bad(what, `"${t}" needs a unit. Write for example "10 mm"`);
+  }
+  const positive = (text, what) => {
+    const s = size(text, what);
+    if (s.deg !== undefined) bad(what, "must be a length");
+    return s.mm <= 0 ? bad(what, "must be more than zero") : s;
+  };
+  const spot = (p, what) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) ? p : bad(what, "must be [x, y] in mm, in the sketch plane");
+
+  // What each shape needs, the parts of it that can be named later, and its points in mm.
+  const SHAPES = {
+    line: { parts: ["start", "end"], make: (d, w) => ({ points: [spot(d.from, `${w}.from`), spot(d.to, `${w}.to`)], sizes: d.length ? [[[""], positive(d.length, `${w}.length`)]] : [] }) },
+    rectangle: { parts: ["bottom", "top", "left", "right", "bottom_left", "bottom_right", "top_left", "top_right"], make: (d, w) => {
+      const a = spot(d.corner, `${w}.corner`), wide = positive(d.width, `${w}.width`), high = positive(d.height, `${w}.height`);
+      return { points: [a, [a[0] + (wide.mm ?? 40), a[1] + (high.mm ?? 30)]], sizes: [[["bottom"], wide], [["left"], high]] };
+    } },
+    circle: { parts: ["center"], make: (d, w) => {
+      const c = spot(d.center, `${w}.center`), across = positive(d.diameter, `${w}.diameter`);
+      return { points: [c, [c[0] + (across.mm ?? 20) / 2, c[1]]], sizes: [[[""], across]] };
+    } },
+    arc: { parts: ["start", "end", "center"], make: (d, w) => {
+      const [a, b, c] = [spot(d.from, `${w}.from`), spot(d.to, `${w}.to`), spot(d.through, `${w}.through`)];
+      if (Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) < 1e-6) bad(w, "the three points of an arc cannot lie on one line");
+      return { points: [a, b, c], sizes: d.radius ? [[[""], positive(d.radius, `${w}.radius`)]] : [] };
+    } },
+    point: { parts: [], make: (d, w) => ({ points: [spot(d.at, `${w}.at`)], sizes: [] }) },
+  };
+  // How many items each constraint takes.
+  const RULES = { coincident: [2, 2], concentric: [2, 2], horizontal: [1, 2], vertical: [1, 2], parallel: [2, 2], perpendicular: [2, 2], tangent: [2, 2], equal: [2, 2], midpoint: [2, 2], fix: [1, 1] };
+
+  const sketchData = (ref) => {
+    const n = findFeature(ref), f = model().featureIdToFeature.get(n.getFeatureId());
+    return f?.entities ? { n, f, id: n.getFeatureId() } : stop("UNSUPPORTED", `"${ref}" is not a sketch`);
+  };
+  /// Every name in an existing sketch that can be constrained: entities and their end points.
+  const entityIds = (f) => new Set(f.entities.flatMap((e) => [e.entityId, e.startPointId, e.endPointId, e.centerId, e.geometry?.xCenter !== undefined ? `${e.entityId}.center` : null].filter(Boolean)));
+  const constraintValue = (c) => (c.parameters ?? []).find((p) => p.expression !== undefined && !/^(local|external)/.test(p.parameterId));
+
+  function sketchPlan(a) {
+    need("Part Studio"); checkFree();
+    const list = (k) => (a[k] === undefined ? [] : Array.isArray(a[k]) ? a[k] : bad(k, "must be a list"));
+    if (!a.sketch === !a.plane) stop("INVALID_PARAMETER", "Give either sketch, to change one, or plane, to start a new one");
+    const old = a.sketch ? sketchData(a.sketch) : null;
+    if (!old && (list("set").length || list("delete").length)) stop("INVALID_PARAMETER", "set and delete need an existing sketch");
+    const plane = old ? null : resolve(planeId(a.plane), "plane");
+    if (plane && metadata()[plane] && entity(plane)?.shape !== "plane") bad("plane", "must be a flat face or a plane");
+    const known = old ? entityIds(old.f) : new Set(), names = new Map();
+    const steps = list("draw").map((d, i) => {
+      const what = d?.key || `draw[${i}]`, shape = SHAPES[d?.shape] ?? bad(what, `shape must be one of ${Object.keys(SHAPES).join(", ")}`);
+      if (typeof d.key !== "string" || !/^[a-z][\w-]*$/i.test(d.key) || d.key === "origin") bad(what, "needs a key made of letters, such as \"plate\"");
+      if (names.has(d.key) || known.has(d.key)) bad(what, "that key is already used");
+      names.set(d.key, d.shape);
+      const made = shape.make(d, what);
+      if (made.points.length > 1 && Math.hypot(...made.points[0].map((x, k) => x - made.points[1][k])) < 1e-6) bad(what, "its points are the same");
+      return { key: d.key, shape: d.shape, construction: !!d.construction, ...made };
+    });
+    const item = (x, what) => {
+      if (x === "origin" || known.has(x)) return x;
+      const [key, part, more] = String(x).split("."), shape = names.get(key);
+      if (!shape) stop("NOT_FOUND", `${what}: nothing is called "${x}". Use a key from draw, an ID from get_sketch, or "origin"`);
+      if (more !== undefined || (part !== undefined && !SHAPES[shape].parts.includes(part))) bad(what, `a ${shape} has these parts: ${SHAPES[shape].parts.join(", ") || "none"}`);
+      return x;
+    };
+    const rules = list("constraints").map((c, i) => {
+      const what = `constraints[${i}]`, limits = RULES[c?.type] ?? bad(what, `type must be one of ${Object.keys(RULES).join(", ")}`);
+      const items = Array.isArray(c.items) ? c.items.map((x) => item(x, what)) : bad(what, "needs items");
+      if (items.length < limits[0] || items.length > limits[1] || new Set(items).size !== items.length) bad(what, `${c.type} takes ${limits[0] === limits[1] ? limits[0] : limits.join(" or ")} different items`);
+      return { type: c.type, items };
+    });
+    const sizes = steps.flatMap((s) => s.sizes.map(([parts, v]) => ({ items: parts.map((p) => (p ? `${s.key}.${p}` : s.key)), ...v })));
+    sizes.push(...list("dimensions").map((d, i) => {
+      const what = `dimensions[${i}]`, items = Array.isArray(d?.items) ? d.items.map((x) => item(x, what)) : bad(what, "needs items");
+      if (!items.length || items.length > 2 || new Set(items).size !== items.length) bad(what, "takes one or two different items");
+      if (d.direction !== undefined && !["horizontal", "vertical"].includes(d.direction)) bad(what, "direction must be horizontal or vertical");
+      return { items, direction: d.direction, ...size(d.value, what) };
+    }));
+    const sets = list("set").map((s, i) => {
+      const what = `set[${i}]`, c = old.f.constraints.find((x) => x.entityId === s?.dimension) ?? stop("NOT_FOUND", `${what}: the sketch has no dimension ${s?.dimension}`);
+      const p = constraintValue(c) ?? bad(what, `${s.dimension} is not a dimension`);
+      if (s.expect !== undefined && s.expect !== p.expression) stop("STALE_STATE", `${s.dimension} was changed since, so it was not reverted`);
+      return { id: c.entityId, from: p.expression, ...size(s.value, what) };
+    });
+    const gone = list("delete").map((id) => old.f.entities.some((e) => e.entityId === id) || old.f.constraints.some((c) => c.entityId === id) ? id : stop("NOT_FOUND", `The sketch has no entity or constraint ${id}`));
+    if (!steps.length && !rules.length && !sizes.length && !sets.length && !gone.length) stop("INVALID_PARAMETER", "Nothing to do");
+    if (a.name !== undefined && (typeof a.name !== "string" || !a.name.trim() || a.name.length > 200)) bad("name", "must be a short text");
+    const title = old ? nodeName(old.n) : a.name ?? "New sketch";
+    const told = (s) => `${s.construction ? "construction " : ""}${s.shape} "${s.key}" at (${s.points[0].map((x) => +x.toFixed(2)).join(", ")}) mm`;
+    const changes = [
+      ...(old ? [] : [{ what: `Add sketch "${title}"`, from: "", to: `on ${label([plane])}` }]),
+      ...steps.map((s) => ({ what: `${title}: draw`, from: "", to: told(s) })),
+      ...rules.map((r) => ({ what: `${title}: ${r.type}`, from: "", to: r.items.join(" and ") })),
+      ...sizes.map((s) => ({ what: `${title}: dimension ${s.items.join(" to ")}`, from: "", to: s.text })),
+      ...sets.map((s) => ({ what: `${title}: dimension ${s.id}`, from: s.from, to: s.text })),
+      ...gone.map((id) => ({ what: `${title}: delete`, from: id, to: "" })),
+    ];
+    const subjects = [...(old ? [] : ["new"]), ...(steps.length ? ["draw"] : []), ...(rules.length ? ["constrain"] : []), ...(sizes.length || sets.length ? ["dimension"] : []), ...(gone.length ? ["delete"] : [])];
+    return { ...where(), subjects, always_ask: gone.length > 0, affects: partNames(), changes, old, plane, steps, rules, sizes, sets, gone };
+  }
+  plans.edit_sketch = sketchPlan;
+
+  // ---- driving the open sketch ----
+  const command = (name, ...args) => {
+    const id = btTs.commands?.[name] ?? stop("BRIDGE_ERROR", `Onshape no longer has the command ${name}`);
+    btTs.getCommandDispatcher().trigger(id, ...args);
+  };
+  const features = () => attempt(() => btTs.injector.ElementService.getDocumentController().getActiveFeatureListController()) ?? stop("UNAVAILABLE", "The feature list has not loaded yet");
+  const openSketch = () => attempt(() => { const c = features().getActiveFeatureController(); return c.isSketchFeatureController() && c.viewer.getSketch() ? c : null; });
+  const CLOSE = { cancel: 0, accept: 1 }; // Onshape's own codes for how a dialog ends
+  async function closeSketch(how) {
+    if (!attempt(() => features().getActiveFeatureController())) return true;
+    attempt(() => openSketch()?.clearSketchCreationController());
+    features().commitOrCancelAnyPendingEditsAndCloseFeatureDialog(CLOSE[how]);
+    const closed = await until(() => !features().getActiveFeatureController() && !dialog(), 5000);
+    await settled();
+    return !!closed;
+  }
+
+  /// The open sketch as Onshape has it now, including what was just added.
+  const live = (c) => c.featureModel.get("featureMsg");
+  const TOOL = { line: "LINESEGMENT", rectangle: "RECTANGLE_TWO_CORNERS", circle: "CIRCLE_CENTER_RADIUS", arc: "ARC_START_END_RADIUS", point: "POINT" };
+  const m2 = (p) => p.map((x) => x / 1000);
+
+  function tool(c, name) {
+    c.clearSketchCreationController();
+    command("START_SKETCH_TOOL", name);
+    return c.getActiveCreationController() ?? stop("BRIDGE_ERROR", `Onshape did not start its ${name} function`);
+  }
+  /// Waits until `list` has grown and is still, and returns what is new.
+  async function added(c, list, change) {
+    const before = new Set(live(c)[list].map((x) => x.entityId));
+    const result = await change();
+    let last = 0;
+    const fresh = await until(() => {
+      const now = live(c)[list].filter((x) => !before.has(x.entityId)), same = now.length > 0 && now.length === last;
+      last = now.length;
+      return same ? now : null;
+    }, 8000, 120);
+    return { fresh: fresh ?? [], result };
+  }
+
+  async function draw(c, s) {
+    const count = s.shape === "rectangle" ? 4 : 1, t = tool(c, TOOL[s.shape]);
+    c.featureModel.set("isConstruction", s.construction ? 1 : 0);
+    const { fresh } = await added(c, "entities", () => {
+      for (const p of s.points) {
+        if (typeof t.onMouseClicked !== "function") stop("BRIDGE_ERROR", `Onshape's ${s.shape} function has changed`);
+        t.onMouseClicked({ sketchPoint: m2(p), disableInferencing: true, isPointerEvent: false, originalEvent: {} });
+      }
+    });
+    c.clearSketchCreationController();
+    c.featureModel.set("isConstruction", 0);
+    if (fresh.length !== count) stop("REGEN_ERROR", `Onshape did not draw ${s.shape} "${s.key}" (${fresh.length} of ${count} entities). It refuses shapes that are tiny at the current zoom.`);
+    const ids = {}, e = fresh[0];
+    if (s.shape === "rectangle") {
+      const side = (k) => fresh.find((x) => x.entityId.endsWith(`.${k}`)) ?? stop("BRIDGE_ERROR", "The sides of the new rectangle could not be told apart");
+      for (const k of ["bottom", "top", "left", "right"]) ids[`${s.key}.${k}`] = side(k).entityId;
+      for (const k of ["bottom", "top"]) { ids[`${s.key}.${k}_left`] = side(k).startPointId; ids[`${s.key}.${k}_right`] = side(k).endPointId; }
+    } else {
+      ids[s.key] = e.entityId;
+      if (e.startPointId) { ids[`${s.key}.start`] = e.startPointId; ids[`${s.key}.end`] = e.endPointId; }
+      if (["circle", "arc"].includes(s.shape)) ids[`${s.key}.center`] = e.centerId ?? `${e.entityId}.center`;
+    }
+    return { ids, entities: fresh.map((x) => x.entityId) };
+  }
+
+  /// A point on an entity, in metres, so that Onshape knows which side of it is meant.
+  function on(c, id) {
+    for (const e of live(c).entities) {
+      const g = e.geometry ?? {}, base = e.entityId;
+      const along = (t) => [g.pntX + g.dirX * t, g.pntY + g.dirY * t], round = (t) => [g.xCenter + g.radius * (g.xDir * Math.cos(t) - g.yDir * Math.sin(t)), g.yCenter + g.radius * (g.yDir * Math.cos(t) + g.xDir * Math.sin(t))];
+      const at = g.pntX !== undefined && g.dirX !== undefined ? along : g.radius !== undefined ? round : null;
+      if (id === `${base}.center` || id === e.centerId) return [g.xCenter, g.yCenter];
+      if (id === e.startPointId && at) return at(e.startParam);
+      if (id === e.endPointId && at) return at(e.endParam);
+      if (id === base) return at ? at(((e.startParam ?? 0) + (e.endParam ?? 0)) / 2) : [g.x ?? g.pntX ?? 0, g.y ?? g.pntY ?? 0];
+    }
+    return [0, 0];
+  }
+  async function selected(c, id) {
+    if (id === "origin") return selectionOf(planeId("Origin")) ?? stop("NOT_FOUND", "The origin could not be found");
+    const find = () => { const d = c.viewer.getModelViewManagers().getManager().retrieveSketchEntityDeterministicId(c.featureModel.get("featureId"), id); return d ? selectionOf(d) : null; };
+    return await until(find, 4000) ?? stop("BRIDGE_ERROR", `The sketch item ${id} cannot be referred to yet`);
+  }
+
+  async function constrain(c, type, ids) {
+    const items = [];
+    for (const id of ids) items.push(await selected(c, id));
+    c.clearSketchCreationController();
+    const { fresh } = await added(c, "constraints", () => { selectionList().reset(items); command("START_CONSTRAINT_TOOL", type.toUpperCase()); });
+    c.clearSketchCreationController();
+    selectionList().reset([]);
+    return fresh.length ? fresh.map((x) => x.entityId) : stop("REGEN_ERROR", `Onshape did not accept ${type} between these items`);
+  }
+
+  /// Adds a dimension with Onshape's dimension function, then gives it the wanted value.
+  async function dimension(c, d, ids) {
+    const items = [];
+    for (const id of ids) items.push([await selected(c, id), on(c, id)]);
+    selectionList().reset([]);
+    const at = items.map(([, p]) => p), mid = at.length > 1 ? at[0].map((x, k) => (x + at[1][k]) / 2) : at[0], gap = 0.01;
+    const low = Math.min(...at.map((p) => p[1])), left = Math.min(...at.map((p) => p[0]));
+    // Between two points, Onshape decides the direction by where the label is: below is horizontal, beside is vertical.
+    const text = d.direction === "horizontal" ? [mid[0], low - gap] : d.direction === "vertical" ? [left - gap, mid[1]] : [mid[0] + gap, mid[1] + gap];
+    const t = tool(c, "DIMENSION");
+    const { fresh } = await added(c, "constraints", async () => {
+      for (const [i, [selection, sketchPoint]] of items.entries()) {
+        t.processSelection({ selection, sketchPoint: [...sketchPoint] });
+        const known = () => { const e = i ? t.dimension?.secondEntity : t.dimension?.firstEntity; return e && (e.isPoint() || e.isLine() || e.isCircle()); };
+        if (!(await until(known, 4000))) stop("REGEN_ERROR", `Onshape cannot dimension ${d.items[i]}`);
+      }
+      t.onMoveDimension({ sketchPoint: text });
+      t.commit();
+    });
+    const made = fresh.find(constraintValue) ?? stop("REGEN_ERROR", `Onshape did not add the dimension on ${d.items.join(" and ")}`);
+    t.closeEditBox();
+    c.clearSketchCreationController();
+    await setValue(c, made.entityId, d);
+    return made.entityId;
+  }
+  const same = (a, b) => String(a ?? "").replace(/\s+/g, "") === String(b ?? "").replace(/\s+/g, "");
+  async function setValue(c, id, want) {
+    const get = () => live(c).constraints.find((x) => x.entityId === id), k = get(), p = constraintValue(k ?? {})?.clone();
+    if (!p) stop("BRIDGE_ERROR", `Dimension ${id} has no value to set`);
+    p.expression = want.text;
+    c.onConstraintParameterChanged(k, p);
+    if (!(await until(() => same(constraintValue(get())?.expression, want.text), 6000))) stop("REGEN_ERROR", `Onshape did not accept ${want.text} for dimension ${id}`);
+  }
+
+  /// Onshape's own status of every entity. Codes other than "cannot move" are not told apart.
+  function definedness(c) {
+    const g = c.featureModel.constraintGraph, none = g.getEntityStatus("no such entity");
+    const ids = live(c).entities.flatMap((e) => [e.entityId, e.startPointId, e.endPointId].filter(Boolean));
+    if (!ids.length || ids.some((i) => g.getEntityStatus(i) === none)) return { fully_defined: unknown("Onshape has not reported the state of every entity") };
+    const free = ids.filter((i) => g.isEntityFreeToMove(i));
+    return free.length ? { fully_defined: false, free_to_move: free } : { fully_defined: true };
+  }
+
+  edits.edit_sketch = async (a) => {
+    const plan = sketchPlan(a), { old, steps, rules, sizes, sets, gone } = plan, names = {}, made = { entities: [], constraints: [], dimensions: [] };
+    const before = partNames().length;
+    let c, id, report;
+    try {
+      if (old) { selectionList().reset([]); command("OPEN_FEATURE_WITH_ID", old.id); }
+      else { selectionList().reset([pickOf(plan.plane)]); command("CREATE_FEATURE", "newSketch", attempt(() => findSpec("newSketch").getNamespace()) || ""); }
+      c = await until(openSketch, 10000) ?? stop("BRIDGE_ERROR", "Onshape did not open the sketch");
+      id = c.featureModel.get("featureId");
+      if (old && id !== old.id) stop("BRIDGE_ERROR", "Onshape opened another sketch");
+      await settled();
+      selectionList().reset([]);
+      const real = (x) => names[x] ?? x;
+      if (gone.length) {
+        c.deleteSketchEntities(gone);
+        const left = () => { const f = live(c); return gone.filter((x) => f.entities.some((e) => e.entityId === x) || f.constraints.some((k) => k.entityId === x)); };
+        if (!(await until(() => !left().length, 6000))) stop("REGEN_ERROR", `Onshape did not delete ${left().join(", ")}`);
+      }
+      for (const s of sets) await setValue(c, s.id, s);
+      for (const s of steps) { const r = await draw(c, s); Object.assign(names, r.ids); made.entities.push(...r.entities); }
+      for (const r of rules) made.constraints.push(...await constrain(c, r.type, r.items.map(real)));
+      for (const d of sizes) made.dimensions.push({ id: await dimension(c, d, d.items.map(real)), items: d.items, value: d.text });
+      await settled(400);
+      const error = attempt(() => c.featureModel.getHasRegenError()) ? attempt(() => c.featureModel.get("regenErrorMsg")) || "Onshape could not solve this sketch" : null;
+      if (error) stop("REGEN_ERROR", error);
+      report = { names, ...made, ...definedness(c) };
+      if (!(await closeSketch(a.preview ? "cancel" : "accept"))) stop("BRIDGE_ERROR", "The sketch did not close");
+    } catch (e) {
+      const clean = await closeSketch("cancel").catch(() => false) && (old || !id || !model().featureIdToFeature.has(id));
+      if (e instanceof Stop) { e.message += clean ? " Nothing was changed." : " The sketch is still open. Ask the user to cancel it."; }
+      throw e;
+    }
+    if (a.preview) return { applied: false, preview: report };
+
+    // Read back what was stored, not what was asked for.
+    const f = model().featureIdToFeature.get(id);
+    if (!f?.entities) stop("BRIDGE_ERROR", "The sketch is not in the feature list after accepting it. Read the model again.");
+    const missing = [...made.entities.filter((x) => !f.entities.some((e) => e.entityId === x)),
+      ...made.dimensions.filter((d) => !same(constraintValue(f.constraints.find((k) => k.entityId === d.id) ?? {})?.expression, d.value)).map((d) => d.id),
+      ...sets.filter((s) => !same(constraintValue(f.constraints.find((k) => k.entityId === s.id) ?? {})?.expression, s.text)).map((s) => s.id)];
+    let unnamed = null;
+    if (!old && a.name) {
+      const n = findFeature(id);
+      attempt(() => features().sendRenameMsg({ isDefaultFeature: false, elementId: c.activeElementId, featureId: id, nodeId: n.getNodeId(), newName: a.name }));
+      if (!(await until(() => nodeName(findFeature(id)) === a.name, 4000))) unnamed = "Added, but Onshape did not store the name";
+    }
+    const back = [...made.entities, ...made.constraints, ...made.dimensions.map((d) => d.id)];
+    const undo = !old ? { undo: { tool: "organize_features", args: { action: "delete", feature: id } } }
+      : gone.length ? { undo_note: "Deleted sketch items cannot be restored by vibeCAD. The user can press Ctrl+Z." }
+        : { undo: { tool: "edit_sketch", args: { sketch: id, ...(back.length ? { delete: back } : {}), ...(sets.length ? { set: sets.map((s) => ({ dimension: s.id, value: s.from, expect: s.text })) } : {}) } } };
+    return { applied: true, feature_id: id, name: nodeName(findFeature(id)), ...report, error: problem(findFeature(id)),
+      ...(missing.length ? { warning: `Stored differently or missing: ${missing.join(", ")}` } : {}), ...(unnamed ? { name_warning: unnamed } : {}),
+      errors: model().regenErrors.errors.length, parts: parts().map(({ id, name, box }) => ({ id, name, box })), part_count_before: before, ...undo };
+  };

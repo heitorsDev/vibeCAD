@@ -19,6 +19,7 @@ python3 tests/gate_e2e.py                            # approvals and undo
 python3 tests/session_e2e.py                         # sign-in survives restarts
 python3 tests/terminal_e2e.py                        # terminal, inline box and style, with a fake agent (add a folder for screenshots)
 python3 tests/tools_e2e.py                           # assembly, FeatureScript and tab tools, on a mock of Onshape
+python3 tests/sketch_e2e.py                          # edit_sketch, on a stand-in for Onshape's sketch functions
 ```
 
 `./install.sh` installs the binary, launcher entry and Claude Code plugin. A running window keeps the old version until it is reopened.
