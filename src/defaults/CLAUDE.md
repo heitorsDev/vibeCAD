@@ -1,6 +1,6 @@
 # Working in Onshape
 
-These are your rules for agents in Onshape. Change anything here: the bridge never overwrites this file.
+These are your rules for agents in Onshape. Change anything here: vibeCAD never overwrites this file.
 
 ## Working with me
 

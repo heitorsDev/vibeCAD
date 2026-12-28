@@ -184,13 +184,17 @@
     const { fresh } = await added(c, "entities", () => {
       for (const [i, p] of s.points.entries()) {
         if (typeof t.onMouseClicked !== "function") stop("BRIDGE_ERROR", `Onshape's ${s.shape} function has changed`);
-        if (i && i === s.points.length - 1 && t.distanceIsTooShort(m2(s.points[i - 1]), m2(p))) { FINISH[s.shape](t, m2(p)); t.commit(); return; }
+        if (s.points.slice(0, i).some((q) => t.distanceIsTooShort(m2(q), m2(p)))) {
+          if (i < s.points.length - 1) stop("REGEN_ERROR", `The ends of arc "${s.key}" are too close together at the current zoom, so Onshape ignores it.`);
+          FINISH[s.shape](t, m2(p));
+          return t.commit();
+        }
         t.onMouseClicked({ sketchPoint: m2(p), disableInferencing: true, isPointerEvent: false, originalEvent: {} });
       }
     });
     c.clearSketchCreationController();
     c.featureModel.set("isConstruction", 0);
-    if (fresh.length !== count) stop("REGEN_ERROR", `Onshape did not draw ${s.shape} "${s.key}" (${fresh.length} of ${count} entities). An arc that is tiny at the current zoom is refused.`);
+    if (fresh.length !== count) stop("REGEN_ERROR", `Onshape did not draw ${s.shape} "${s.key}" (${fresh.length} of ${count} entities).`);
     const ids = {}, e = fresh[0];
     if (s.shape === "rectangle") {
       const side = (k) => fresh.find((x) => x.entityId.endsWith(`.${k}`)) ?? stop("BRIDGE_ERROR", "The sides of the new rectangle could not be told apart");

@@ -50,5 +50,5 @@
   {"name":"list_tabs","pending":true,"x":"read","description":"The tabs of the open document, with IDs and types.","args":{}},
   {"name":"open_tab","pending":true,"x":"show","description":"Opens another tab of this document in the user's window. Read again afterwards.","args":{"tab":{"type":"string","description":"Tab ID or exact name","required":true}}},
   {"name":"manage_tab","pending":true,"x":"edit","description":"Renames or duplicates a tab.","args":{"action":{"type":"string","enum":["rename","duplicate"],"required":true},"tab":{"type":"string","description":"Tab ID or exact name","required":true},"name":{"type":"string","description":"New name, for rename"}}},
-  {"name":"list_panels","pending":true,"x":"read","description":"The sidebar apps the user has, such as part inserters. The bridge cannot operate them yet.","args":{}}
+  {"name":"list_panels","pending":true,"x":"read","description":"The sidebar apps the user has, such as part inserters. vibeCAD cannot operate them yet.","args":{}}
 ]

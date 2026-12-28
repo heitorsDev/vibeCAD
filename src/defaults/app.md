@@ -1,4 +1,4 @@
-The Onshape Bridge shows agents what is open in the user's Onshape window and lets them edit it with permission. The bridge keeps this text up to date.
+vibeCAD shows agents what is open in the user's Onshape window and lets them edit it with permission. vibeCAD keeps this text up to date.
 
 - Start with `get_context`: open tab, selection, errors. Every edit needs the `revision` from the latest read.
 - Look things up before editing: `get_model`, `get_feature`, `query_geometry`, `describe_feature_type`.

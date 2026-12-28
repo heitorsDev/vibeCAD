@@ -3,7 +3,7 @@
 functions. It cannot show that Onshape itself behaves like the stand-in."""
 import http.server, json, os, pathlib, subprocess, tempfile, threading, time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-BIN, PAGE = ROOT / "target/release/onshape-bridge", (ROOT / "tests/sketch_mock.html").read_bytes()
+BIN, PAGE = ROOT / "target/release/vibecad", (ROOT / "tests/sketch_mock.html").read_bytes()
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self): self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(PAGE)
@@ -11,8 +11,8 @@ srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); srv.daemon_threads =
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 tmp = tempfile.TemporaryDirectory(prefix="osb-", ignore_cleanup_errors=True); T = tmp.name
 os.mkdir(T + "/run"); os.mkdir(T + "/config")
-env = {**os.environ, "ONSHAPE_BRIDGE_TEST_HOST": "127.0.0.1", "ONSHAPE_BRIDGE_HEADLESS": "1", "ONSHAPE_BRIDGE_DEV": "1", "ONSHAPE_BRIDGE_RUNTIME": T + "/run",
-       "ONSHAPE_BRIDGE_PROFILE": T + "/profile", "ONSHAPE_BRIDGE_CONFIG": T + "/config"}
+env = {**os.environ, "VIBECAD_TEST_HOST": "127.0.0.1", "VIBECAD_HEADLESS": "1", "VIBECAD_DEV": "1", "VIBECAD_RUNTIME": T + "/run",
+       "VIBECAD_PROFILE": T + "/profile", "VIBECAD_CONFIG": T + "/config"}
 def run(*a, stdin=None): return json.loads(subprocess.run([BIN, *a], env=env, input=stdin, capture_output=True, text=True, cwd=T).stdout or "{}")
 def ok(name): print("ok  ", name, flush=True)
 def js(code): return run("dev-eval", stdin=code).get("value")
@@ -79,7 +79,7 @@ try:
         js(f"mock.{flag}=true"); r = edit("edit_sketch", **{**args, "name": "Bad"}); js(f"mock.{flag}=false")
         assert code(r) == "REGEN_ERROR" and "Nothing was changed" in r["error"]["message"] and closed() and js("mock.closed") == 0 and js("JSON.stringify([...model_])") == before, (flag, r)
     ok("a refused size, constraint or solution cancels the whole sketch")
-    r = edit("edit_sketch", plane="Top", draw=[{"key": "a", "shape": "arc", "from": [0, 0], "to": [0.1, 0], "through": [0.05, 0.05]}]); assert code(r) == "REGEN_ERROR" and "tiny" in r["error"]["message"] and closed(), r; ok("a shape Onshape ignores is reported")
+    r = edit("edit_sketch", plane="Top", draw=[{"key": "a", "shape": "arc", "from": [0, 0], "to": [0.1, 0], "through": [0.05, 0.05]}]); assert code(r) == "REGEN_ERROR" and "too close" in r["error"]["message"] and closed(), r; ok("an arc Onshape would ignore is refused")
     r = edit("edit_sketch", plane="Top", draw=[{**hole, "diameter": "0.1 mm"}]); assert r["ok"] and tool("get_sketch", sketch=r["feature_id"])["entities"][0]["radius"] == 0.05, r; ok("a tiny circle is drawn")
     assert js("mock.input") == 0; ok("no click or key reached the page")
 finally:

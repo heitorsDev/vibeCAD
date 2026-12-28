@@ -1,6 +1,6 @@
 <!doctype html><title>Doc A | Assembly 1</title>
 <!-- A stand-in for Onshape. Element names and data shapes were copied from what was read in the real
-     page (client 1.225). It proves the bridge's own steps, not that Onshape still works this way. -->
+     page (client 1.225). It proves vibeCAD's own steps, not that Onshape still works this way. -->
 <style>body{margin:0;height:900px;font:14px sans-serif}.navbar{height:30px}.os-list-item,.os-tab-bar-tab,.child-item-container,.context-menu-item,[role=option],.tool,.notice-pane-toggle-button{display:block;width:240px;height:22px}
 #tabs{position:fixed;bottom:0;left:0;display:flex}#side{position:absolute;left:0;top:80px}.feature-dialog-main,#assembly-insert-dialog,#menu{position:absolute;left:300px;top:90px;width:420px;background:#fff;border:1px solid}#menu{left:260px}
 .ace_editor{position:absolute;left:300px;top:80px;width:600px;height:400px}.ace_editor textarea{width:100%;height:100%;box-sizing:border-box}#bar{position:absolute;left:0;top:32px;display:flex}#bar .tool{width:150px}#notices{position:absolute;left:300px;top:500px}
@@ -12,27 +12,45 @@ const $=s=>document.querySelector(s),el=h=>{const t=document.createElement('temp
 window.mock={compileMs:300,failMates:false,mangle:false,trusted:true};
 document.addEventListener('mousedown',e=>{if(!e.isTrusted)mock.trusted=false},true);
 const list={_listName:'selectionList',items:[],eventObservable:subject(),toArray(){return this.items},reset(x){this.items=x;this.eventObservable.fire()}};
-const changed=subject(),TABS=[{id:'a1',name:'Assembly 1',icon:'assembly'},{id:'f1',name:'Feature Studio 1',icon:'feature-studio-element'},{id:'p1',name:'Part Studio 1',icon:'partstudio'}];
+const changed=subject(),TABS=[{id:'a1',name:'Assembly 1',icon:'assembly'},{id:'f1',name:'Feature Studio 1',icon:'feature-studio-element'},{id:'c1',name:'Part Studio 1',icon:'partstudio'}];
 let open='a1',seq=3;
 // ---- assembly ----
-const mk=(id,name,part,at)=>({id,part,at,fixed:false,suppressed:false,hidden:false,attributes:{id,nodeId:id,name_:name,elementId:'p1',microversionId:'m9',documentId:'',hasRegenError:0,regenErrorMsg:'',isAssemblyRoot:false},
+const mk=(id,name,part,at)=>({id,part,at,fixed:false,suppressed:false,hidden:false,attributes:{id,nodeId:id,name_:name,elementId:'c1',microversionId:'m9',documentId:'',hasRegenError:0,regenErrorMsg:'',isAssemblyRoot:false},
   get(k){return this.attributes[k]},getPartId(){return part},getOccurrencePath:()=>[id],getOccurrence:()=>({path:id}),getFixed(){return this.fixed},getIsSuppressed(){return this.suppressed},isHidden(){return this.hidden},isAssembly:()=>false,isPart:()=>true});
 let inst=[mk('I1','Part 1 <1>','JHD',[0,0,0]),mk('I2','Part 2 <1>','JLD',[.05,0,0])],mates=[];
 const root={id:'ROOT',attributes:{isAssemblyRoot:true,name_:'Assembly 1',nodeId:'ROOT'},get(k){return this.attributes[k]}};
 const face=(part,name,z,kind='isPlanarFace')=>({bodyId:part,bodyMetaData:{name},kind,z,geometries:[{surfaceParameters:[]}],featureIds:['F1']});
 const META={JIK:face('JHD','Part 1',.025),JIL:face('JHD','Part 1',0),JIC:face('JHD','Part 1',.01,'isCylinder'),JLG:face('JLD','Part 2',.03),JLH:face('JLD','Part 2',0)};
 const studio={bodyComponent:{idToMetaData:META},getEntityBounds:id=>({min:[0,0,META[id].z],max:[.02,.02,META[id].z]})};
-const viewer={getModelViewManagers:()=>({modelViewManagers:{a:null,b:{partStudios:{'p1-m9':studio}}}}),
+const viewer={getModelViewManagers:()=>({modelViewManagers:{a:null,b:{partStudios:{'c1-m9':studio}}}}),
   getBodyManager:()=>({occurrences:new Map(inst.map((n,i)=>[(17+i)+'.'+n.part,{getOccurrenceData:()=>({transform:new Float64Array([1,0,0,0,0,1,0,0,0,0,1,0,...n.at,1])})}]))})};
 const assembly={isAssembly:()=>true,isPartStudio:()=>false,definition:{assembly:{nodeId:'ROOT'}},getNodeModelFromNodeId:id=>id==='ROOT'?root:inst.find(n=>n.id===id)??mates.find(m=>m.id===id),
   getAssemblyFeature:id=>mates.find(m=>m.id===id),nodesChangedSubject:changed,isOperationInProgressSubject:subject(),computedDataProcessedSubject:subject(),regenErrors:{errors:[]}};
-const other={isAssembly:()=>false,isPartStudio:()=>open==='p1',nodesChangedSubject:changed,isOperationInProgressSubject:subject(),regenErrors:{errors:[]}};
+// ---- part studio ----
+const Pq=(id,expression)=>({parameterId:id,expression,getMessageName:()=>'bsedit.GBTMParameterQuantity'});
+const feats=new Map(),row=(id,name,type,depth)=>{const f={featureId:id,featureType:type,name,namespace:'',parameters:[Pq('depth',depth)]};feats.set(id,f);
+  return{attributes:{name},suppressed:false,get(k){return this.attributes[k]},getIsFeature:()=>true,getIsFolder:()=>false,getFeatureId:()=>id,getFeatureType:()=>type,getIsSuppressed(){return this.suppressed},isHidden:()=>false}};
+let nodes=[row('E1','Extrude 1','extrude','25 mm')],bar=0;mock.keys=[];
+const EXTRUDE={gbtSpec:{featureType:'extrude',parameters:[{parameterId:'depth',parameterName:'Depth',getMessageName:()=>'bsedit.GBTParameterSpecQuantity',ranges:[{units:'meter',minValue:1e-5,maxValue:500,defaultValue:.025}]}]},getDisplayName:()=>'Extrude',isFromStandardLibrary:()=>true,getNamespace:()=>''};
+const partBox={id:'JHD',name:'Part 1',isSolidBody:()=>true,bounds:{min:[0,0,0],max:[.02,.02,.025]}};
+const shown={bodyComponent:{idToMetaData:META,getBodyIds:()=>['JHD']},retrieveBodyMetaData:()=>partBox,getEntityBounds:studio.getEntityBounds};
+const drawFeatures=()=>{if(open!=='c1')return;$('#side').replaceChildren(...nodes.map(n=>el(`<div class="os-list-item" feature-id="${n.getFeatureId()}"><span class="os-list-item-name">${n.attributes.name}</span></div>`)))};
+const feature=(n,fresh)=>{const f=feats.get(n.getFeatureId()),old=f.parameters[0].expression,d=el(`<div feature-type="extrude"><div class="feature-dialog-main"><span class="ns-dialog-title">${n.attributes.name}</span><div data-automation="ok-button"></div><div data-automation="cancel-button"></div><div class="os-parameter-list-item" data-parameter-id="depth"><input class="os-param-number" value="${old}"></div></div></div>`);
+  const i=d.querySelector('input'),shut=()=>{d.remove();drawFeatures();changed.fire()};
+  i.onchange=()=>{f.parameters[0].expression=i.value;const bad=/^13 /.test(i.value),s=d.querySelector('.ns-dialog-title');s.classList.toggle('has-regen-error',bad);if(bad)s.dataset.bsOriginalTitle='Extrude did not regenerate properly.';changed.fire()};
+  d.querySelector('[data-automation=ok-button]').onclick=shut;d.querySelector('[data-automation=cancel-button]').onclick=()=>{f.parameters[0].expression=old;if(fresh){nodes=nodes.filter(x=>x!==n);feats.delete(n.getFeatureId())}shut()};$('#pop').replaceChildren(d)};
+$('#side').ondblclick=e=>{const n=nodes.find(x=>x.getFeatureId()===e.target.closest('[feature-id]')?.getAttribute('feature-id'));if(n&&open==='c1')feature(n)};
+addEventListener('keydown',e=>{if(open!=='c1')return;if(e.altKey&&e.code==='KeyC'){const b=el('<div><input class="os-search-box-input"><div class="command-search-list"><div class="tool-label" style="width:200px">Extrude</div></div></div>');b.querySelector('.tool-label').onclick=()=>{b.remove();const n=row('E'+seq++,'Extrude '+(nodes.length+1),'extrude','25 mm');nodes.push(n);feature(n,true)};$('#pop').replaceChildren(b);b.firstChild.focus()}else if(!e.target.matches('input'))mock.keys.push((e.shiftKey?'shift+':'')+e.key)});
+const other={isAssembly:()=>false,isPartStudio:()=>open==='c1',getNodes:()=>nodes,featureIdToFeature:feats,viewer:{getModelViewManagers:()=>({modelViewManagers:{a:{displayedPartStudio:shown}}})},
+  getNodeModelFromFeatureId:id=>nodes.find(n=>n.getFeatureId()===id),getRollbackBarNodeIndex:()=>nodes.length,computedDataProcessedSubject:changed,nodesChangedSubject:changed,isOperationInProgressSubject:subject(),regenErrors:{errors:[]}};
 const drawList=()=>{$('#side').replaceChildren(...open!=='a1'?[]:[el(`<div class="os-list-item is-instance" data-id="ROOT"><span>Assembly 1</span></div>`),
   ...inst.map(n=>el(`<div class="os-list-item is-instance" data-id="${n.id}"><b class="os-list-item-inner"><i></i><span>${n.attributes.name_.replace('<','&lt;')}</span></b></div>`)),
   ...mates.map(m=>el(`<div class="os-list-item is-mate-item" data-id="${m.id}" feature-id="${m.id}" feature-type="mate"><span>${m.name_}</span></div>`))])};
-const redraw=()=>{drawList();changed.fire()};
+const redraw=()=>{drawList();drawFeatures();changed.fire()};
 const menu=(items,run)=>{const m=el('<div id="menu"></div>');for(const t of items){const i=el(`<div class="context-menu-item">${t}</div>`);i.onclick=()=>{m.remove();run(t)};m.append(i)}$('#pop').replaceChildren(m)};
-$('#side').oncontextmenu=e=>{e.preventDefault();const id=e.target.closest('[data-id]').dataset.id,n=inst.find(x=>x.id===id);
+$('#side').oncontextmenu=e=>{e.preventDefault();if(open==='c1'){const n=nodes.find(x=>x.getFeatureId()===e.target.closest('[feature-id]').getAttribute('feature-id'));menu(['Edit…','Rename',n.suppressed?'Unsuppress':'Suppress','Delete'],t=>{
+    if(t==='Delete'){nodes=nodes.filter(x=>x!==n);feats.delete(n.getFeatureId())}else if(t==='Rename'){const s=$(`#side [feature-id="${n.getFeatureId()}"] .os-list-item-name`),i=el('<input>');i.value=n.attributes.name;s.replaceWith(i);i.focus();i.onkeydown=k=>{if(k.key==='Enter'){n.attributes.name=i.value;redraw()}};return}else n.suppressed=!n.suppressed;redraw()});return}
+  const id=e.target.closest('[data-id]').dataset.id,n=inst.find(x=>x.id===id);
   menu(n?['Hide other instances',n.hidden?'Show':'Hide',n.suppressed?'Unsuppress':'Suppress',n.fixed?'Unfix':'Fix','Delete']:['Rename','Delete'],t=>{
     if(t==='Delete'){inst=inst.filter(x=>x.id!==id);mates=mates.filter(x=>x.id!==id)}else if(/hide|show/i.test(t))n.hidden=!n.hidden;else if(/suppress/i.test(t))n.suppressed=!n.suppressed;else n.fixed=!n.fixed;redraw()})};
 // ---- insert dialog ----
@@ -78,11 +96,12 @@ $('#tabs').onclick=e=>{const t=e.target.closest('[data-id]');if(!t||t.dataset.id
 $('#tabs').oncontextmenu=e=>{e.preventDefault();const t=TABS.find(x=>x.id===e.target.closest('[data-id]').dataset.id);menu(['Delete','Rename','Duplicate'],a=>{
   if(a==='Duplicate'){TABS.push({id:'t'+seq++,name:t.name+' - Copy',icon:t.icon});draw()}
   if(a==='Rename'){const s=$(`#tabs [data-id="${t.id}"] .os-tab-name`),i=el('<input>');i.value=t.name;s.replaceWith(i);i.focus();i.onkeydown=k=>{if(k.key==='Enter'){t.name=i.value;draw()}}}})};
+document.body.append(el('<canvas width="300" height="200" tabindex="0" style="position:absolute;right:20px;top:360px"></canvas>'));
 document.body.append(el('<div class="is-button" style="position:absolute;right:0;top:300px" data-automation="content-pane-toggle-Extension-abc123" data-bs-original-title="Part Inserter">P</div>'));
 window.btTs={selectionMgr:{getAllSelectionLists:()=>[list],getElementModelForUsage:()=>open==='a1'?assembly:other},
   selection:{createSelectionFromDeterministicId:(id,o)=>{const m=META[id];if(!m||open==='a1'&&!o)return null;return{selectionId:id,isFace:()=>true,[m.kind]:()=>true,getPlanarNormal:()=>[0,0,m.z?1:-1]}}},
-  elements:{featureSpecs:{FeatureSpecManager:{getSingleton:()=>({getFeatureSpecSetForCurrentElement:()=>({getSpecs:()=>[SPEC]})})}}},
-  injector:{FeatureScriptNoticeService:{getIsNoticePaneOpen:()=>pane},ElementService:{getCurrentElementCollection:()=>TABS.map(t=>({attributes:{elementId:t.id,name:t.name},viewer:t.id==='p1'?viewer:undefined})),
+  elements:{featureSpecs:{FeatureSpecManager:{getSingleton:()=>({getFeatureSpecSetForCurrentElement:()=>({getSpecs:()=>open==='c1'?[EXTRUDE]:[SPEC]})})}}},
+  injector:{FeatureScriptNoticeService:{getIsNoticePaneOpen:()=>pane},ElementService:{getCurrentElementCollection:()=>TABS.map(t=>({attributes:{elementId:t.id,name:t.name},viewer:t.id==='c1'?viewer:undefined})),
     getDocumentController:()=>({getActiveMateListController:()=>({getActiveFeatureController:()=>({implicitMateConnectorController:controller})})})}}};
 draw();
 </script>

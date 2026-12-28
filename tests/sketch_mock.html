@@ -1,6 +1,6 @@
 <!doctype html><title>Doc A | Part Studio 1</title>
 <!-- A stand-in for a Part Studio with Onshape's sketch functions. Names, call order and data shapes were read in
-     Onshape's page script (client 1.225). It proves the bridge's own steps, not that Onshape still works this way.
+     Onshape's page script (client 1.225). It proves vibeCAD's own steps, not that Onshape still works this way.
      It solves nothing beyond setting a radius, a width or a height. -->
 <style>body{margin:0;height:900px}.navbar{height:30px}#app{position:absolute;top:80px;width:600px;height:500px}</style>
 <nav class="navbar fixed-top"></nav><div id="app"></div>
@@ -36,7 +36,7 @@ const line=(id,a,b)=>{const l=Math.hypot(b[0]-a[0],b[1]-a[1]);return{entityId:id
 const con=(type,parameters=[])=>({entityId:'C'+seq++,constraintType:type,parameters:parameters.map(param)});
 const near=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])<5e-4;
 class Tool{ // each class keeps its next step in onMouseClicked, as Onshape's do
-  constructor(c){this.c=c;this.points=[];this.onMouseClicked=this.first;const set=(...p)=>{this.points.push(p)};this.line={setEndPoint:set};this.circle={setPerimeterPoint:set}}
+  constructor(c){this.c=c;this.points=[];this.onMouseClicked=this.first;const set=(...p)=>{this.points.push(p)};this.line={setEndPoint:set};this.circle={setPerimeterPoint:set};this.arc={setMidPoint:set}}
   distanceIsTooShort(a,b){return near(a,b)}
   take(e){if(!Array.isArray(e.sketchPoint)||e.disableInferencing!==true)throw Error('bad call');return[...e.sketchPoint]}
   first(e){this.points=[this.take(e)];if(this.count===1)return this.commit();this.onMouseClicked=this.next}

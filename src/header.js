@@ -25,7 +25,7 @@ const styling = make("button", { type: "button", textContent: "Style" });
 onClick(styling, () => { open = open === "style" ? null : "style"; draw(); });
 // terminal.js puts its buttons here.
 const slot = make("span", { className: "slot" });
-const bar = make("div", { className: "bar" }, toggle, label, detail, read, slot, activity, styling, documents, reload);
+const bar = make("div", { className: "bar" }, make("span", { className: "logo" }, "vibe", make("b", { textContent: "CAD" })), toggle, label, detail, read, slot, activity, styling, documents, reload);
 const card = make("div", { className: "panel pop card", hidden: true }), panel = make("div", { className: "panel pop", hidden: true });
 let open = null, cardId = null, panelText = "";
 const send = (msg) => control(JSON.stringify(msg));
@@ -71,12 +71,12 @@ function drawPanel() {
     make("h3", { textContent: "How edits run" }),
     make("div", { className: "row" }, ...Object.entries(MODES).map(([k, [name, why]]) => { const b = button(name, () => send({ do: "mode", mode: k }), r.mode === k ? "main" : ""); b.title = why; b.setAttribute("aria-pressed", String(r.mode === k)); return b; })),
     make("p", { className: "dim", textContent: MODES[r.mode]?.[1] || "" }),
-    ...(r.unconfirmed ? [make("p", { textContent: "The rules file was changed outside the bridge. Its permissions are off until you confirm them." }), button("Confirm the new rules", () => send({ do: "confirm_rules" }))] : []),
+    ...(r.unconfirmed ? [make("p", { textContent: "The rules file was changed outside vibeCAD. Its permissions are off until you confirm them." }), button("Confirm the new rules", () => send({ do: "confirm_rules" }))] : []),
     make("h3", { textContent: "Allowed without asking" }), allowed.length ? make("ul", {}, ...allowed.map(rule)) : make("p", { className: "dim", textContent: "Nothing yet" }),
     ...((r.deny || []).length ? [make("h3", { textContent: "Never allowed" }), make("ul", {}, ...r.deny.map((x) => make("li", { textContent: x })))] : []),
     make("h3", { textContent: "Changes by agents" }),
     (state.log || []).length ? make("ul", {}, ...state.log.map((e) => make("li", { className: e.undone ? "dim" : "" },
-      `${new Date(e.at).toLocaleTimeString()} ${e.client}: `, (e.changes || []).slice(0, 4).map((c) => `${c.what}${c.from || c.to ? ` ${c.from || ""} → ${c.to || ""}` : ""}`).join("; "), e.undone ? " (undone)" : ""))) : make("p", { className: "dim", textContent: "None since the bridge started" }));
+      `${new Date(e.at).toLocaleTimeString()} ${e.client}: `, (e.changes || []).slice(0, 4).map((c) => `${c.what}${c.from || c.to ? ` ${c.from || ""} → ${c.to || ""}` : ""}`).join("; "), e.undone ? " (undone)" : ""))) : make("p", { className: "dim", textContent: "None since vibeCAD started" }));
 }
 // The Style panel. A change shows at once and is saved a moment later.
 const STYLE = [
@@ -148,7 +148,7 @@ const css = make("style", { textContent: `${TUI}
   .presets{display:grid;grid-template-columns:repeat(4,1fr)} .preset{display:flex;align-items:center;padding:5px 7px;font-size:11.5px} .preset i{width:8px;height:12px;flex:none} .preset i:first-child{border-radius:3px 0 0 3px;box-shadow:inset 0 0 0 1px #fff3} .preset i:nth-child(3){border-radius:0 3px 3px 0;margin-right:6px}
   .preset[aria-pressed=true]{border-color:var(--a)!important;background:var(--soft)}
   .detail{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.4;color:var(--dim);padding:0 8px}
-  .slot{display:flex;gap:4px} .read{color:var(--dim);white-space:nowrap;padding-right:6px} strong{font-weight:600;text-transform:lowercase}
+  .slot{display:flex;gap:4px} .read{color:var(--dim);white-space:nowrap;padding-right:6px} strong{font-weight:600;text-transform:lowercase} .logo{flex:none;font-weight:700;font-size:14px;color:var(--a);padding-right:8px} .logo b{background:var(--a);color:var(--b);padding:2px 3px;margin-left:1px}
   .switch{flex:none;width:auto;padding:4px 6px;color:var(--dim);font-size:15px;line-height:1} .knob::before{content:"○"} .on .knob::before{content:"●";color:var(--a)}
   @media(max-width:900px){.read{display:none}}` });
 const holder = make("div");
@@ -171,7 +171,7 @@ function draw() {
   const on = state.sharing === true;
   bar.classList.toggle("on", on);
   toggle.setAttribute("aria-checked", String(on));
-  label.textContent = state.sharing === null ? "Connecting" : state.busy ? "Agent is editing" : on ? "Bridge on" : "Bridge off";
+  label.textContent = state.sharing === null ? "Connecting" : state.busy ? "Agent is editing" : on ? "On" : "Off";
   detail.textContent = scriptFailed && !appShown() ? "Onshape did not finish loading: the network changed. Retrying."
     : on ? state.detail || "" : state.sharing === false ? "Agents cannot see Onshape" : "";
   drawCard(); drawPanel();
@@ -180,7 +180,7 @@ function draw() {
 
 // Where a button is, for the end-to-end tests, which then press it with a real click.
 window.__osbFind = (text) => {
-  const b = [card, panel, bar].flatMap((x) => [...x.querySelectorAll("button, input")]).find((e) => (e.textContent || e.placeholder) === text && e.getClientRects().length);
+  const b = [card, panel, bar].flatMap((x) => [...x.querySelectorAll("button, input")]).find((e) => (e.textContent || e.getAttribute("aria-label") || e.placeholder) === text && e.getClientRects().length);
   const r = b?.getBoundingClientRect();
   return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
 };

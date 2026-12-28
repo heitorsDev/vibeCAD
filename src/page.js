@@ -1,6 +1,6 @@
 // The tools, as they run inside the Onshape page. Together with adapter.js, this is the only code
 // that knows Onshape's internals. Reading uses the page's own data; changes go through Onshape's
-// dialogs with real input, so Onshape validates them.
+// dialogs with real input, see page_ui.js, until they are converted to calls of its functions.
 (() => {
   if (window !== window.top) return;
   const allowed = __OSB_HOSTS__;
@@ -29,16 +29,6 @@
   const mm3 = (v) => [...v].slice(0, 3).map(mm);
   const unit3 = (v) => [...v].slice(0, 3).map((x) => +(+x).toFixed(5) + 0);
   const short = (name) => String(name ?? "").replace(/^bsedit\.GBT/, "");
-
-  // Real keyboard and mouse input, performed by the bridge. It only answers while a tool runs.
-  const pending = new Map();
-  let inputs = 0;
-  const input = (...steps) => new Promise((yes, no) => {
-    const id = ++inputs;
-    pending.set(id, { yes, no });
-    window.__osbInput(JSON.stringify({ id, steps }));
-    setTimeout(() => { if (pending.delete(id)) no(new Stop("BRIDGE_ERROR", "The bridge did not perform the input")); }, 8000);
-  });
 
   // ---- where things live in the page ----
   const mgr = () => window.btTs?.selectionMgr ?? stop("UNAVAILABLE", "Onshape is still loading");
@@ -402,42 +392,13 @@
     };
   };
 
-  // ---- driving Onshape's own dialogs ----
   const dialog = () => [...document.querySelectorAll(".feature-dialog-main")].find(visible) ?? null;
-  const field = (id) => attempt(() => dialog().querySelector(`.os-parameter-list-item[data-parameter-id="${CSS.escape(id)}"]`));
-  const press = (key, mods = 0) => input({ k: "key", key, mods });
-
-  /// Clicks the middle of an element, after checking that nothing covers it.
-  async function click(e, { count = 1, button = "left", what = "a control" } = {}) {
-    if (!visible(e)) stop("BRIDGE_ERROR", `${what} is not on screen`);
-    e.scrollIntoView({ block: "nearest" });
-    const spot = () => {
-      const b = e.getBoundingClientRect();
-      for (const [fx, fy] of [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.25]]) {
-        const x = b.x + b.width * fx, y = b.y + b.height * fy, top = document.elementFromPoint(x, y);
-        if (top && (e.contains(top) || top.contains(e))) return { x, y };
-      }
-      return null;
-    };
-    const at = await until(spot, 1500);
-    if (!at) stop("BRIDGE_ERROR", `${what} is covered by something else. Is the window too small?`);
-    await input({ k: "click", ...at, count, button });
-  }
 
   function checkFree() {
     if (dialog() || visible(document.querySelector(".ns-dialog-title"))) stop("USER_BUSY", "A dialog is open in Onshape. Ask the user to finish or close it.");
     if ([...document.querySelectorAll("[class*=connection]")].some((e) => visible(e) && /poor connection/i.test(e.innerText))) stop("POOR_CONNECTION", "Onshape reports a poor connection. Try again later.");
     if (!/^\/documents\/[0-9a-f]+\/w\//.test(location.pathname)) stop("UNSUPPORTED", "This is a read-only version of the document");
   }
-
-  const cancel = async () => {
-    for (let i = 0; i < 3 && dialog(); i++) {
-      const b = dialog().querySelector("[data-automation=cancel-button]");
-      await attempt(() => click(b, { what: "Cancel" }), Promise.resolve())?.catch?.(() => {});
-      await until(() => !dialog(), 1500);
-    }
-    return !dialog();
-  };
 
   /// Waits until the model has been still for a moment.
   async function settled(quiet = 250, limit = 20000) {
@@ -448,71 +409,10 @@
     attempt(() => sub.unsubscribe());
   }
 
-  async function openFeature(id) {
-    const n = findFeature(id);
-    selectionList().reset([]);
-    for (let i = 0; i < 3; i++) {
-      const row = document.querySelector(`.os-list-item[feature-id="${CSS.escape(n.getFeatureId())}"] .os-list-item-name`);
-      if (!row) stop("BRIDGE_ERROR", `${nodeName(n)} is not visible in the feature list. Is it inside a closed folder?`);
-      await click(row, { count: 2, what: nodeName(n) });
-      if (await until(() => dialog()?.querySelector("[data-parameter-id]"), 1800)) return n;
-    }
-    stop("BRIDGE_ERROR", `The dialog of ${nodeName(n)} did not open`);
-  }
-
-  // What the open dialog shows now.
-  const shown = {
-    choice: (e) => e.querySelector(".option.os-active")?.dataset.enumParamValue ?? null,
-    boolean: (e) => { const v = e.querySelector("[data-parameter-value]")?.dataset.parameterValue; return v === undefined ? null : v === "true"; },
-    quantity: (e) => e.querySelector("input.os-param-number")?.value ?? null,
-    text: (e) => e.querySelector("input:not([type=checkbox]), textarea")?.value ?? null,
-  };
-
-  async function setField(p, want, before) {
-    const kind = paramKind(p), id = p.parameterId;
-    const e = await until(() => { const x = field(id); return visible(x) ? x : null; }, 2500);
-    if (!e) stop("INVALID_PARAMETER", `${id} is not shown in the dialog with these values`, { only_when: rule(p.visibilityCondition) });
-    if (kind === "choice") {
-      const tab = e.querySelector(`[data-enum-param-value="${CSS.escape(want)}"]`);
-      if (tab) {
-        if (shown.choice(e) !== want) await click(tab, { what: id });
-        if (!(await until(() => shown.choice(field(id)) === want, 2000))) stop("BRIDGE_ERROR", `${id} did not change`);
-        return;
-      }
-      const label = p.optionNames[p.options.indexOf(want)], box = e.querySelector("osx-select");
-      if (!box) stop("UNSUPPORTED", `${id} uses a control the bridge does not know yet`);
-      if (box.innerText.trim() === label) return;
-      await click(box, { what: id });
-      const rows = await until(() => { const r = [...document.querySelectorAll("[role=option]")].filter((x) => visible(x) && x.innerText.trim() === label); return r.length ? r : null; }, 2000);
-      if (rows?.length !== 1) { await press("Escape"); stop("BRIDGE_ERROR", `The option "${label}" of ${id} was not offered exactly once`); }
-      await click(rows[0], { what: label });
-      if (!(await until(() => field(id)?.querySelector("osx-select")?.innerText.trim() === label, 2000))) stop("BRIDGE_ERROR", `${id} did not change`);
-    } else if (kind === "boolean") {
-      const now = shown.boolean(e) ?? before;
-      if (now === want) return;
-      await click(e.querySelector("label.os-param-checkbox .os-checkbox-indicator, .os-param-icon-button") ?? e, { what: id });
-      if (shown.boolean(e) !== null && !(await until(() => shown.boolean(field(id)) === want, 2000))) stop("BRIDGE_ERROR", `${id} did not change`);
-    } else if (kind === "quantity" || kind === "text") {
-      const box = e.querySelector(kind === "quantity" ? "input.os-param-number" : "input:not([type=checkbox]), textarea");
-      if (!box) stop("UNSUPPORTED", `${id} uses a control the bridge does not know yet`);
-      await click(box, { what: id });
-      await press("a", 2);
-      await input({ k: "text", text: want });
-      await press("Tab");
-      await wait(60);
-    } else if (kind === "geometry") {
-      const list = e.querySelector(".os-param-query-list");
-      if (!list) stop("UNSUPPORTED", `${id} uses a control the bridge does not know yet`);
-      if (!list.className.includes("os-param-query-list-focus")) await click(list.querySelector(".os-param-query-list-label") ?? list, { what: id });
-      if (!(await until(() => field(id)?.querySelector(".os-param-query-list-focus"), 2000))) stop("BRIDGE_ERROR", `${id} could not be activated`);
-      selectionList().reset(want.map(pickOf));
-      const count = () => field(id)?.querySelectorAll(".os-param-selection-list-entry").length;
-      if (!(await until(() => count() === want.length, 3000))) stop("INVALID_PARAMETER", `Onshape accepted ${count()} of the ${want.length} items for ${id}`, { accepts: filter(p.filter) });
-    } else stop("UNSUPPORTED", `${id} cannot be set by the bridge yet`);
-  }
-
   // ---- edits: plans[x] checks and describes a change, edits[x] makes it ----
-  const edits = {}, plans = {};
+  // act[x] is the only step that differs by how Onshape is reached: it makes one change and returns when
+  // Onshape has answered. Checking, approval, verification and undo are all outside it.
+  const edits = {}, plans = {}, act = {};
   const HAS_UNIT = /(\d|\s|\))\s*(mm|cm|m|in|ft|yd|"|'|deg|rad|millimeter|centimeter|meter|inch|foot|feet|yard|degree|radian)s?\b|["']\s*$/i;
   const METRES = { mm: 0.001, millimeter: 0.001, cm: 0.01, centimeter: 0.01, m: 1, meter: 1, in: 0.0254, inch: 0.0254, '"': 0.0254, ft: 0.3048, foot: 0.3048 };
 
@@ -542,7 +442,7 @@
       for (const i of ids) if (attempt(() => selectionOf(i).matchesSelectionFilter(p.filter)) === false && metadata()[i]) bad(`${i} is not a kind of geometry it accepts`);
       return ids;
     }
-    return bad("cannot be set by the bridge yet");
+    return bad("cannot be set by vibeCAD yet");
   }
   /// "Top" and other named reference geometry, or a sketch, become the ID Onshape uses for them.
   const planeId = (x) => {
@@ -570,37 +470,6 @@
   const partNames = () => attempt(() => parts().map((p) => p.name), []);
   const recalculated = () => { let n = 0; const s = attempt(() => model().computedDataProcessedSubject.subscribe(() => { n++; })); return { count: () => n, end: () => attempt(() => s.unsubscribe()) }; };
 
-  /// Sets fields one by one, waits for Onshape's result, then accepts or cancels.
-  async function fill(rows, base, preview, report = () => ({ parts: parts().map(({ id, name, box }) => ({ id, name, box })) })) {
-    const seen = recalculated();
-    try {
-      for (const { p, v } of rows) {
-        const n = seen.count();
-        await setField(p, v, base[p.parameterId]);
-        if (["choice", "boolean"].includes(paramKind(p))) await until(() => seen.count() > n, 1200);
-      }
-      const n = seen.count();
-      await until(() => seen.count() > n, 1500);
-      await wait(180);
-      const title = dialog()?.querySelector(".ns-dialog-title.has-regen-error");
-      const error = title ? title.dataset.bsOriginalTitle ?? "Onshape could not build this" : null;
-      if (error || preview) {
-        const result = error ? null : report();
-        if (!(await cancel())) stop("BRIDGE_ERROR", "The dialog could not be closed. Ask the user to cancel it.");
-        await settled();
-        if (error) stop("REGEN_ERROR", `${error} The change was cancelled.`);
-        return result;
-      }
-      await click(dialog().querySelector("[data-automation=ok-button]"), { what: "Accept" });
-      if (!(await until(() => !dialog(), 5000))) stop("BRIDGE_ERROR", "Onshape did not accept the dialog");
-      await settled();
-      return null;
-    } catch (e) {
-      if (dialog()) { await cancel(); await settled(); }
-      throw e;
-    } finally { seen.end(); }
-  }
-
   plans.edit_feature = ({ feature, parameters, expect }) => {
     need("Part Studio"); checkFree();
     const n = findFeature(feature), f = model().featureIdToFeature.get(n.getFeatureId());
@@ -619,8 +488,7 @@
   };
   edits.edit_feature = async (a) => {
     const { rows, f, n } = plans.edit_feature(a), id = n.getFeatureId(), base = values(f), before = partNames().length;
-    await openFeature(id);
-    const seen = await fill(rows, base, a.preview);
+    const seen = await act.changeFeature({ id, rows, base, preview: a.preview });
     if (seen) return { applied: false, preview: seen };
     const now = model().featureIdToFeature.get(id), get = (x) => plain(now.parameters.find((y) => y.parameterId === x.p.parameterId));
     const wrong = rows.filter((x) => !sameValue(x.p, get(x), x.v));
@@ -643,78 +511,23 @@
   edits.add_feature = async (a) => {
     const { rows, spec, defaults } = plans.add_feature(a), g = spec.gbtSpec;
     const before = new Set(model().featureIdToFeature.keys());
-    await startTool(spec);
-    const seen = await fill(rows, defaults, a.preview);
+    const seen = await act.addFeature({ spec, rows, base: defaults, preview: a.preview });
     if (seen) return { applied: false, preview: seen };
     const added = [...model().featureIdToFeature.keys()].filter((k) => !before.has(k));
     if (added.length !== 1) stop("BRIDGE_ERROR", `Expected one new feature but found ${added.length}. Read the model again.`);
     let unnamed = null;
-    if (a.name) try { await rename(added[0], a.name); } catch (e) { unnamed = `Added, but not renamed: ${e.message}`; }
+    if (a.name) try { await act.renameFeature(added[0], a.name); } catch (e) { unnamed = `Added, but not renamed: ${e.message}`; }
     const f = model().featureIdToFeature.get(added[0]), n = findFeature(added[0]);
     const wrong = rows.filter((x) => !sameValue(x.p, plain(f.parameters.find((y) => y.parameterId === x.p.parameterId)), x.v)).map((x) => x.p.parameterId);
     return { applied: true, feature_id: added[0], name: nodeName(n), type: g.featureType, error: problem(n), ...(wrong.length ? { warning: `Stored differently: ${wrong.join(", ")}` } : {}),
       ...(unnamed ? { name_warning: unnamed } : {}), errors: model().regenErrors.errors.length, parts: parts(), undo: { tool: "organize_features", args: { action: "delete", feature: added[0] } } };
   };
 
-  /// Starts a feature from tool search, and checks that the right one opened.
-  async function startTool(spec) {
-    const name = spec.getDisplayName(), type = spec.gbtSpec.featureType, ns = spec.gbtSpec.namespace || "";
-    for (let pick = 0; pick < 5; pick++) {
-      selectionList().reset([]);
-      await press("c", 1);
-      const box = await until(() => { const e = document.activeElement; return e?.matches(".os-search-box-input") ? e : null; }, 2000);
-      if (!box) stop("BRIDGE_ERROR", "Tool search did not open");
-      await input({ k: "text", text: name });
-      const rows = await until(() => { const r = [...document.querySelectorAll(".command-search-list .tool-label")].filter((e) => visible(e) && e.innerText.trim() === name); return r.length ? r : null; }, 2500);
-      if (!rows?.[pick]) { await press("Escape"); stop("UNSUPPORTED", `Tool search does not offer "${name}" in this tab`); }
-      await click(rows[pick], { what: name });
-      if (!(await until(() => dialog()?.querySelector("[data-parameter-id]"), 5000))) stop("BRIDGE_ERROR", `The dialog of ${name} did not open`);
-      await wait(150);
-      const open = dialog().closest("[feature-type]")?.getAttribute("feature-type");
-      const draft = [...model().featureIdToFeature.values()].at(-1);
-      if (open === type && (!ns || !draft || draft.featureType !== type || (draft.namespace || "") === ns)) return;
-      await cancel();
-    }
-    stop("NOT_FOUND", `No tool named "${name}" matched the requested type`);
-  }
-
   // ---- feature list ----
-  async function menu(id, item) {
-    const e = document.querySelector(`.os-list-item[feature-id="${CSS.escape(id)}"] .os-list-item-name`);
-    if (!e) stop("BRIDGE_ERROR", "That feature is not visible in the list. Is it inside a closed folder?");
-    selectionList().reset([]);
-    await click(e, { button: "right", what: "the feature" });
-    await choose(item);
-  }
-  async function choose(item) {
-    const find = () => [...document.querySelectorAll(".context-menu-item")].filter((x) => visible(x) && x.innerText.trim().replace(/…$/, "") === item);
-    const found = await until(() => (find().length ? find() : null), 2000);
-    if (found?.length !== 1 || found[0].matches(".disabled, .context-menu-disabled")) { await press("Escape"); stop("UNSUPPORTED", `Onshape does not offer "${item}" here`); }
-    const b = found[0].getBoundingClientRect(), top = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
-    if (top && found[0].contains(top)) return click(found[0], { what: item });
-    // In a small window the menu runs off the edge, so walk to the item with the keyboard.
-    for (let i = 0; i < 40; i++) {
-      await press("ArrowDown");
-      if (found[0].matches(".context-menu-hover, .hover")) return press("Enter");
-    }
-    await press("Escape");
-    stop("BRIDGE_ERROR", `"${item}" does not fit in the window. Ask the user to make it larger.`);
-  }
-  async function rename(id, name) {
-    await menu(id, "Rename");
-    const box = await until(() => { const e = document.activeElement; return e?.matches("input, textarea") ? e : null; }, 2000);
-    if (!box) stop("BRIDGE_ERROR", "The name could not be edited");
-    await press("a", 2);
-    await input({ k: "text", text: name });
-    await press("Enter");
-    if (!(await until(() => nodeName(findFeature(id)) === name, 4000))) stop("BRIDGE_ERROR", "Onshape did not store the new name");
-    await settled();
-  }
-
   const ORGANIZE = {
-    rename: { needs: "name" }, suppress: { menu: "Suppress", test: (n) => n.getIsSuppressed(), undo: "unsuppress" },
-    unsuppress: { menu: "Unsuppress", test: (n) => !n.getIsSuppressed(), undo: "suppress" },
-    delete: { menu: "Delete", always: true }, roll_to_here: { menu: "Roll to here" }, roll_to_end: {},
+    rename: { needs: "name" }, suppress: { test: (n) => n.getIsSuppressed(), undo: "unsuppress" },
+    unsuppress: { test: (n) => !n.getIsSuppressed(), undo: "suppress" },
+    delete: { always: true }, roll_to_here: {}, roll_to_end: {},
   };
   plans.organize_features = ({ action, feature, name }) => {
     need("Part Studio"); checkFree();
@@ -730,14 +543,13 @@
     const { n, o } = plans.organize_features(a);
     if (a.preview) stop("UNSUPPORTED", "This action has no preview");
     const id = n?.getFeatureId(), old = n && nodeName(n);
-    if (a.action === "roll_to_end") { const last = featureNodes().at(-1).getFeatureId(); await menu(last, "Roll to end"); }
-    else if (a.action === "rename") await rename(id, a.name);
-    else await menu(id, o.menu);
+    if (a.action === "rename") await act.renameFeature(id, a.name);
+    else await act.organizeFeature(a.action, id);
     if (a.action === "delete" && !(await until(() => !model().featureIdToFeature.has(id), 5000))) stop("BRIDGE_ERROR", "Onshape did not delete it. Is a confirmation open?");
     if (o?.test && !(await until(() => o.test(findFeature(id)), 5000))) stop("BRIDGE_ERROR", "Onshape did not apply it");
     await settled();
     const undo = a.action === "rename" ? { action: "rename", feature: id, name: old } : o?.undo ? { action: o.undo, feature: id } : a.action === "roll_to_here" ? { action: "roll_to_end" } : null;
-    return { applied: true, ...read.get_model(), ...(undo ? { undo: { tool: "organize_features", args: undo } } : { undo_note: "The bridge cannot revert this. The user can press Ctrl+Z." }) };
+    return { applied: true, ...read.get_model(), ...(undo ? { undo: { tool: "organize_features", args: undo } } : { undo_note: "vibeCAD cannot revert this. The user can press Ctrl+Z." }) };
   };
 
   // ---- showing things ----
@@ -754,17 +566,12 @@
     const text = await until(() => { const now = area(), same = now && now === last; last = now; return same ? now : null; }, 4000, 250);
     return { items: selected, measured: text ?? unknown("Onshape showed no measurement for this selection") };
   };
-  const VIEWS = { front: "1", back: "2", left: "3", right: "4", top: "5", bottom: "6", isometric: "7" };
+  const VIEWS = ["front", "back", "left", "right", "top", "bottom", "isometric"];
   read.render_view = async ({ view, fit = true }) => {
     if (dialog() && view) stop("USER_BUSY", "A dialog is open");
     if (view) {
-      const e = document.querySelector("canvas");
-      if (!VIEWS[view]) stop("INVALID_PARAMETER", `view must be one of ${Object.keys(VIEWS).join(", ")}`);
-      attempt(() => document.activeElement.blur());
-      e?.focus?.();
-      await press(VIEWS[view], 8);
-      await wait(700);
-      if (fit) { await press("f"); await wait(600); }
+      if (!VIEWS.includes(view)) stop("INVALID_PARAMETER", `view must be one of ${VIEWS.join(", ")}`);
+      await act.turnView(view, fit);
     }
     const b = [...document.querySelectorAll("canvas")].filter(visible).map((c) => c.getBoundingClientRect()).sort((x, y) => y.width * y.height - x.width * x.height)[0];
     if (!b) stop("UNSUPPORTED", "There is no 3D view in this tab");
@@ -773,7 +580,7 @@
 
   // __OSB_MORE__
 
-  // ---- entry points used by the bridge ----
+  // ---- entry points used by vibeCAD ----
   const answer = async (f) => {
     try { return { ok: true, ...(await f()) }; } catch (e) {
       if (e instanceof Stop) return { ok: false, error: { code: e.code, message: e.message, ...(e.data ?? {}) } };
@@ -786,8 +593,7 @@
       const { place, document, subjects, always_ask, affects, changes } = await (plans[name] ?? stop("UNSUPPORTED", `${name} is not available`))(args ?? {});
       return { place, document, subjects, always_ask, affects, changes };
     }),
-    inputDone: (id, error) => { const p = pending.get(id); pending.delete(id); if (p) error ? p.no(new Stop("BRIDGE_ERROR", error)) : p.yes(); },
-    input,
+    ...uiEntry,
     apply: (name, args) => answer(() => (edits[name] ?? stop("UNSUPPORTED", `${name} is not available`))(args ?? {})),
   };
 })();

@@ -70,15 +70,12 @@
     const name = instanceName(n), key = `${own(n, "elementId")}-${own(n, "microversionId")}`;
     const found = Object.values(viewer().getModelViewManagers().modelViewManagers).filter(Boolean).map((m) => m.partStudios?.[key]).find((s) => s?.bodyComponent);
     const part = attempt(() => n.getPartId());
-    if (!found || !part) stop("UNAVAILABLE", `The geometry of ${name} is not loaded, or it is a subassembly or a configured part the bridge cannot read yet`);
+    if (!found || !part) stop("UNAVAILABLE", `The geometry of ${name} is not loaded, or it is a subassembly or a configured part vibeCAD cannot read yet`);
     scope = { studio: found, occurrence: n.getOccurrence(), part, name };
     try { return f(); } finally { scope = null; }
   }
 
   // ---- insert ----
-  const insertDialog = () => { const e = document.querySelector("#assembly-insert-dialog"); return visible(e) ? e : null; };
-  const toolButton = (command) => [...document.querySelectorAll(`[command-id="${command}"]`)].find((e) => visible(e) && !e.classList.contains("disabled"))
-    ?? stop("UNSUPPORTED", `Onshape does not offer ${command} here`);
   plans.insert_instance = ({ part }) => {
     need("Assembly"); checkFree();
     if (typeof part !== "string" || !part.trim()) stop("INVALID_PARAMETER", "part must be the name of a part in this document");
@@ -89,24 +86,7 @@
     if (a.preview) stop("UNSUPPORTED", "Inserting has no preview");
     const before = new Set(instanceIds());
     const added = () => { const now = instanceIds().filter((id) => !before.has(id)); return now.length ? now : null; };
-    const close = async () => { if (insertDialog()) { await click(insertDialog().querySelector(".ns-dialog-button-cancel"), { what: "Cancel" }); await until(() => !insertDialog(), 2000); } };
-    await click(toolButton("insertPartOrAssembly"), { what: "Insert" });
-    if (!(await until(insertDialog, 4000))) stop("BRIDGE_ERROR", "The insert dialog did not open");
-    const names = () => [...(insertDialog()?.querySelectorAll(".child-item-container .select-item-dialog-item-name") ?? [])].filter(visible);
-    let last = -1;
-    await until(() => { const n = names().length, same = n > 0 && n === last; last = n; return same; }, 5000, 300);
-    const offered = names(), hit = offered.filter((e) => e.textContent.trim() === a.part.trim());
-    if (hit.length !== 1) {
-      const list = offered.map((e) => e.textContent.trim());
-      await close();
-      if (hit.length) stop("AMBIGUOUS", `${hit.length} parts are named "${a.part}". Ask the user to insert it, or rename one.`);
-      stop("NOT_FOUND", `The insert dialog does not offer a part named "${a.part}"`, { parts: list });
-    }
-    await click(hit[0], { what: a.part });
-    if (!(await until(added, 8000))) { await close(); stop("BRIDGE_ERROR", "Nothing was inserted. It may need a configuration, which the bridge cannot choose yet."); }
-    const ok = insertDialog()?.querySelector(".ns-dialog-button-ok");
-    if (ok) await click(ok, { what: "Accept" });
-    if (!(await until(() => !insertDialog(), 4000))) stop("BRIDGE_ERROR", "The part was inserted but the dialog stayed open. Ask the user to close it.");
+    await act.insertPart(a.part, added);
     await settled();
     const now = added() ?? [];
     if (now.length !== 1) stop("BRIDGE_ERROR", `Expected one new instance but found ${now.length}. Read the assembly again.`);
@@ -148,31 +128,8 @@
   edits.add_mate = async (a) => {
     const { sides, rows, defaults } = plans.add_mate(a), before = new Set(mates().map((m) => m.id));
     const where0 = sides.map((s) => position(s.n));
-    selectionList().reset([]);
-    await click(toolButton("mate"), { what: "Mate" });
-    if (!(await until(() => field("mateConnectorsQuery"), 5000))) { await cancel(); stop("BRIDGE_ERROR", "The mate dialog did not open"); }
-    await wait(400);
-    let moved;
-    try {
-      const kind = rows.find((r) => r.p.parameterId === "mateType");
-      await setField(kind.p, kind.v, defaults.mateType);
-      const list = () => field("mateConnectorsQuery")?.querySelector(".os-param-query-list");
-      if (!list()?.className.includes("os-param-query-list-focus")) await click(list()?.querySelector(".os-param-query-list-label") ?? list(), { what: "Mate connectors" });
-      if (!(await until(() => list()?.className.includes("os-param-query-list-focus"), 2000))) stop("BRIDGE_ERROR", "The mate connector list could not be activated");
-      const count = () => field("mateConnectorsQuery")?.querySelectorAll(".os-param-selection-list-entry").length ?? 0;
-      for (const [i, s] of sides.entries()) {
-        const c = attempt(() => btTs.injector.ElementService.getDocumentController().getActiveMateListController().getActiveFeatureController().implicitMateConnectorController);
-        if (!c?.onInferenceSelected) stop("BRIDGE_ERROR", "Onshape's mate dialog has changed, so the point cannot be chosen by reference");
-        c.onInferenceSelected({ deterministicId: s.id, secondDeterministicId: "", occurrence: s.n.getOccurrence(), inferenceType: s.code, coordinateSystem: null,
-          sourceIsFeature: false, isInContextEntity: false, isPartStudioMateConnector: false, isInstanceOrigin: false, meshPointData: null });
-        if (!(await until(() => count() === i + 1, 6000))) stop("REGEN_ERROR", `Onshape did not accept the ${s.text}. The mate was cancelled.`);
-        await wait(200);
-      }
-      moved = await fill(rows.filter((r) => r !== kind), defaults, a.preview, () => ({ positions: sides.map((s) => ({ name: instanceName(s.n), position: position(s.n) })) }));
-    } catch (e) {
-      if (dialog()) { await cancel(); await settled(); }
-      throw e;
-    }
+    const moved = await act.addMate({ sides, rows, base: defaults, preview: a.preview,
+      report: () => ({ positions: sides.map((s) => ({ name: instanceName(s.n), position: position(s.n) })) }) });
     if (a.preview) return { applied: false, preview: moved };
     const added = await until(() => { const now = mates().filter((m) => !before.has(m.id)); return now.length ? now : null; }, 5000);
     if (added?.length !== 1) stop("BRIDGE_ERROR", `Expected one new mate but found ${added?.length ?? 0}. Read the assembly again.`);
@@ -181,19 +138,18 @@
   };
 
   // ---- instance list ----
-  // "Unfix", "Unsuppress" and "Show" have not been seen in the menu. If a label differs, choose() refuses.
   const INSTANCE = {
-    fix: { menu: "Fix", test: (n) => n.getFixed(), undo: "unfix" }, unfix: { menu: "Unfix", test: (n) => !n.getFixed(), undo: "fix" },
-    suppress: { menu: "Suppress", test: (n) => n.getIsSuppressed(), undo: "unsuppress" }, unsuppress: { menu: "Unsuppress", test: (n) => !n.getIsSuppressed(), undo: "suppress" },
-    hide: { menu: "Hide", test: (n) => n.isHidden(), undo: "show" }, show: { menu: "Show", test: (n) => !n.isHidden(), undo: "hide" },
-    delete: { menu: "Delete", always: true },
+    fix: { test: (n) => n.getFixed(), undo: "unfix" }, unfix: { test: (n) => !n.getFixed(), undo: "fix" },
+    suppress: { test: (n) => n.getIsSuppressed(), undo: "unsuppress" }, unsuppress: { test: (n) => !n.getIsSuppressed(), undo: "suppress" },
+    hide: { test: (n) => n.isHidden(), undo: "show" }, show: { test: (n) => !n.isHidden(), undo: "hide" },
+    delete: { always: true },
   };
   plans.organize_instances = ({ action, item }) => {
     need("Assembly"); checkFree();
     const o = INSTANCE[action] ?? stop("INVALID_PARAMETER", `action must be one of ${Object.keys(INSTANCE).join(", ")}`);
     const mate = mates().find((m) => m.id === item || m.name === item);
     if (mate) {
-      if (action !== "delete") stop("UNSUPPORTED", "Mates can only be deleted by the bridge for now");
+      if (action !== "delete") stop("UNSUPPORTED", "Mates can only be deleted by vibeCAD for now");
       return { ...where(), subjects: [action], always_ask: true, id: mate.id, name: mate.name, o, changes: [{ what: `delete mate ${mate.name}`, from: "", to: "" }] };
     }
     const n = findInstance(item);
@@ -204,15 +160,11 @@
   edits.organize_instances = async (a) => {
     const { id, name, n, o } = plans.organize_instances(a);
     if (a.preview) stop("UNSUPPORTED", "This action has no preview");
-    const row = rowOf(id), leaf = row && [...row.querySelectorAll("*")].find((e) => !e.children.length && visible(e) && e.textContent.trim() === name);
-    if (!leaf) stop("BRIDGE_ERROR", `${name} is not visible in the instance list`);
-    selectionList().reset([]);
-    await click(leaf, { button: "right", what: name });
-    await choose(o.menu);
+    await act.organizeInstance(a.action, id, name);
     const done = a.action === "delete" ? () => !rowOf(id) : () => o.test(node(id));
-    if (!(await until(done, 5000))) stop("BRIDGE_ERROR", "Onshape did not apply it, or the bridge could not confirm it. Read the assembly again.");
+    if (!(await until(done, 5000))) stop("BRIDGE_ERROR", "Onshape did not apply it, or vibeCAD could not confirm it. Read the assembly again.");
     await settled();
     return { applied: true, ...(a.action === "delete" ? { deleted: name } : { instance: instance(id) }),
-      ...(n && o.undo ? { undo: { tool: "organize_instances", args: { action: o.undo, item: id } } } : { undo_note: "The bridge cannot revert this. The user can press Ctrl+Z." }) };
+      ...(n && o.undo ? { undo: { tool: "organize_instances", args: { action: o.undo, item: id } } } : { undo_note: "vibeCAD cannot revert this. The user can press Ctrl+Z." }) };
   };
 
