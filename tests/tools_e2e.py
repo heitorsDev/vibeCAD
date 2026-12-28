@@ -46,7 +46,7 @@ try:
     a = tool("get_assembly"); assert a["ok"] and [i["name"] for i in a["instances"]] == ["Part 1 <1>", "Part 2 <1>"], a
     assert a["instances"][1]["position"]["origin"] == [50, 0, 0] and a["instances"][0]["fixed"] is False and a["mates"] == [], a; ok("instances with positions")
     g = tool("query_geometry", instance="Part 2 <1>", kind="face"); assert {i["id"] for i in g["items"]} == {"JLG", "JLH"} and all(i["instance"] == "I2" for i in g["items"]), g; ok("faces of one instance only")
-    g = tool("query_geometry", instance="Part 1 <1>", facing="+Z", furthest="+Z"); assert [i["id"] for i in g["items"]] == ["JIK"], g; top = g["items"][0]
+    g = tool("query_geometry", instance="Part 1 <1>", facing="+Z", furthest="+Z"); assert [i["id"] for i in g["items"]] == ["JIK"] and g["items"][0]["in_assembly"]["centre"] == [10, 10, 25], g; top = g["items"][0]
     assert code(tool("query_geometry", kind="face")) == "UNSUPPORTED"; ok("an assembly needs an instance for geometry")
 
     # ---- mates ----
@@ -61,22 +61,35 @@ try:
     r = edit("add_mate", type="REVOLUTE", first=first, second=second, parameters={"limitZMax": "5 mm"})
     assert r["ok"] and r["mate"]["mate_type"] == "REVOLUTE" and [c["name"] for c in r["mate"]["connects"]] == ["Part 1 <1>", "Part 2 <1>"], r; ok("a mate by reference, with its type and a limit")
     u = edit("undo_change", change_id=r["change_id"]); assert u["ok"] and not tool("get_assembly")["mates"], u; ok("undo removes the mate")
-    r = edit("add_mate", first=first, second={**second, "item": "JLH"}); assert code(r) == "REGEN_ERROR" and js("!!document.querySelector('.feature-dialog-main')") is False, r; ok("a refused point closes the dialog")
+    r = edit("add_mate", first=first, second={**second, "item": "JLH"}); assert code(r) == "REGEN_ERROR" and r["error"]["applied"] is False and js("!!document.querySelector('.feature-dialog-main')") is False, r; ok("a refused point closes the dialog")
     js("mock.failMates=true"); r = edit("add_mate", first=first, second=second); assert code(r) == "REGEN_ERROR" and "overdefined" in r["error"]["message"] and not tool("get_assembly")["mates"], r; ok("a mate that fails is cancelled")
 
     # ---- instances ----
-    r = edit("insert_instance", part="Part 2"); assert r["ok"] and r["instance"]["name"] == "Part 2 <2>", r; copy = r
-    a = tool("get_assembly"); assert a["instances"][1]["position"]["unknown"] and a["instances"][2]["position"]["unknown"], a; ok("insert works, and positions of copies become unknown")
-    for part, want in [("Nope", "NOT_FOUND"), ("Twin", "AMBIGUOUS"), ("Needs setup", "BRIDGE_ERROR")]:
-        r = edit("insert_instance", part=part); assert code(r) == want and not js("!!document.querySelector('#assembly-insert-dialog')"), (part, r)
-    ok("a missing, ambiguous or configured part inserts nothing and closes the dialog")
-    r = edit("organize_instances", action="fix", item="Part 2 <2>"); assert r["ok"] and r["instance"]["fixed"] is True, r
-    u = edit("undo_change", change_id=r["change_id"]); assert u["ok"] and u["instance"]["fixed"] is False, u; ok("fix and undo")
-    for act, key in [("suppress", "suppressed"), ("hide", "hidden")]:
-        r = edit("organize_instances", action=act, item="I2"); assert r["ok"] and r["instance"][key] is True, r
-    ok("suppress and hide")
-    u = edit("undo_change", change_id=copy["change_id"]); assert u["ok"] and len(tool("get_assembly")["instances"]) == 2, u; ok("undo removes the inserted part")
-    r = edit("organize_instances", action="delete", item="I2"); assert r["ok"] and len(tool("get_assembly")["instances"]) == 1, r; ok("delete asks, then deletes")
+    js("mock.failMates=false")
+    r = edit("insert_instance", part="Part 2", count=3); assert r["ok"] and [i["name"] for i in r["instances"]] == ["Part 2 <2>", "Part 2 <3>", "Part 2 <4>"], r; copies = r
+    a = tool("get_assembly"); assert a["instances"][1]["position"]["origin"] == [50, 0, 0] and a["instances"][2]["position"]["origin"] == [0, 0, 0], a; ok("several copies in one step, each with its own position")
+    for c in copies["instances"][:2]:
+        m = edit("add_mate", first={"instance": c["id"], "item": "JLG"}, second=dict(instance="Part 1 <1>", item=top)); assert m["ok"] and m["instances"][0]["after"]["origin"] == [50, 0, 30] and m["mate"]["connects"][0]["id"] == c["id"], m
+    hole = tool("query_geometry", instance="I1", kind="edge", shape="circle", radius_mm=3)["items"]; assert [(e["id"], e["in_assembly"]["centre"]) for e in hole] == [("JHE", [60, 10, 55])], hole
+    m = edit("add_mate", first={"instance": copies["instances"][2]["id"], "item": "JLE", "at": "circle_centre"}, second={"instance": "I1", "item": hole[0], "at": "circle_centre"}); assert m["ok"] and js("mock.point") == 3, m
+    u = edit("undo_change", change_id=m["change_id"]); assert u["ok"], u; ok("a copy is fastened to a hole edge found by its radius")
+    a = tool("get_assembly"); assert len(a["mates"]) == 2 and a["instances"][3]["position"]["origin"] == [50, 0, 30]; ok("each copy gets its own mate, and only that copy moves")
+    r = edit("organize_instances", action="rename", items=[a["mates"][0]["id"]], name="Screw 1"); assert r["ok"] and r["mates"][0]["name"] == "Screw 1", r
+    r = edit("organize_instances", action="suppress", items=["Screw 1"]); assert r["ok"] and r["mates"][0]["suppressed"] is True, r; ok("a mate is renamed and suppressed")
+    r = edit("organize_instances", action="delete", items=[m["id"] for m in a["mates"]]); assert r["ok"] and not tool("get_assembly")["mates"], r; ok("several mates are deleted at once")
+    for part, want in [("Nope", "NOT_FOUND"), ("Twin", "AMBIGUOUS"), ("Needs setup", "UNSUPPORTED")]:
+        r = edit("insert_instance", part=part); assert code(r) == want and r["error"]["applied"] is False and not js("!!btTs.injector.AssemblyService.currentOpenAssemblyDialog"), (part, r)
+    js("mock.failInsert=2"); r = edit("insert_instance", part="Part 2", count=3); assert code(r) == "BRIDGE_ERROR" and "no room" in r["error"]["message"] and r["error"]["applied"] is False, r
+    assert len(tool("get_assembly")["instances"]) == 5; ok("a missing, ambiguous, configured or failed part inserts nothing and closes the panel")
+    r = edit("organize_instances", action="fix", items=["Part 2 <2>", "I2"]); assert r["ok"] and all(i["fixed"] is True for i in r["instances"]), r
+    u = edit("undo_change", change_id=r["change_id"]); assert u["ok"] and not any(i["fixed"] for i in u["instances"]), u; ok("fix several and undo")
+    r = edit("organize_instances", action="suppress", items=["I2"]); assert r["ok"] and r["instances"][0]["suppressed"] is True, r
+    r = edit("organize_instances", answer=None, action="hide", items=["I2"]); assert code(r) == "UNSUPPORTED", r
+    js("btTs.selectionMgr.getElementModelForUsage().getNodeModelFromNodeId('I1').hidden=true")
+    r = edit("organize_instances", action="hide", items=["I2"]); assert r["ok"] and r["instances"][0]["hidden"] is True, r
+    r = edit("organize_instances", action="show", items=["I1"]); assert r["ok"] and r["instances"][0]["hidden"] is False, r; ok("suppress, hide and show; hide is refused while Onshape's number for it is unknown")
+    u = edit("undo_change", change_id=copies["change_id"]); assert u["ok"] and len(tool("get_assembly")["instances"]) == 2, u; ok("undo removes every inserted copy")
+    r = edit("organize_instances", action="delete", items=["I2"]); assert r["ok"] and len(tool("get_assembly")["instances"]) == 1, r; ok("delete asks, then deletes")
 
     # ---- tabs ----
     holds[0] = True

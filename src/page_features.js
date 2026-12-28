@@ -1,15 +1,20 @@
   // ---- changing features through Onshape's own functions (part of page.js) ----
-  // Nothing here clicks or types. Sketches use the first part too. Run in real Onshape, client 1.225.
+  // Nothing here clicks or types. Sketches and assemblies use the first part too. Run in real Onshape, client 1.225.
   const command = (name, ...args) => {
     const id = btTs.commands?.[name] ?? stop("BRIDGE_ERROR", `Onshape no longer has the command ${name}`);
     btTs.getCommandDispatcher().trigger(id, ...args);
   };
   const features = () => attempt(() => btTs.injector.ElementService.getDocumentController().getActiveFeatureListController()) ?? stop("UNAVAILABLE", "The feature list has not loaded yet");
-  const openEditor = () => attempt(() => features().getActiveFeatureController());
+  const mateList = () => attempt(() => btTs.injector.ElementService.getDocumentController().getActiveMateListController()) ?? stop("UNAVAILABLE", "The mate list has not loaded yet");
+  const inAssembly = () => attempt(() => model().isAssembly()) === true;
+  const editorList = () => (inAssembly() ? mateList() : features());
+  const openEditor = () => attempt(() => editorList().getActiveFeatureController());
+  /// What Onshape has stored for a feature: its parameters and type. In an assembly this is a mate or the like.
+  const featureOf = (id) => attempt(() => (inAssembly() ? model().getNodeModelFromFeatureId(id).getFeatureMsg() : model().featureIdToFeature.get(id)));
   const CLOSE = { cancel: 0, accept: 1 }; // Onshape's own codes for how a dialog ends
   async function closeFeature(how) {
     if (!openEditor()) return true;
-    features().commitOrCancelAnyPendingEditsAndCloseFeatureDialog(CLOSE[how]);
+    editorList().commitOrCancelAnyPendingEditsAndCloseFeatureDialog(CLOSE[how]);
     const closed = await until(() => !openEditor() && !dialog(), 5000);
     await settled();
     return !!closed;
@@ -17,7 +22,7 @@
   const constraintValue = (c) => (c.parameters ?? []).find((p) => p.expression !== undefined && !/^(local|external)/.test(p.parameterId));
   /// Every feature and sketch value. While a feature is open this already shows the draft, and after a cancel
   /// Onshape puts the old values back a moment later. So a cancel is done when this is what it was before.
-  const stored = () => JSON.stringify([...model().featureIdToFeature].map(([id, f]) => [id, (f.parameters ?? []).map((p) => [p.parameterId, raw(p)]),
+  const stored = () => inAssembly() ? JSON.stringify([assemblyState(), mateIds().map((id) => [id, (featureOf(id)?.parameters ?? []).map((p) => [p.parameterId, raw(p)])])]) : JSON.stringify([...model().featureIdToFeature].map(([id, f]) => [id, (f.parameters ?? []).map((p) => [p.parameterId, raw(p)]),
     (f.entities ?? []).map((e) => [e.entityId, e.startParam, e.endParam, e.geometry?.pntX, e.geometry?.pntY, e.geometry?.xCenter, e.geometry?.yCenter, e.geometry?.radius]),
     (f.constraints ?? []).map((k) => [k.entityId, constraintValue(k)?.expression])]));
   const raw = (p) => p.queries ? p.queries.map((q) => [q.featureId ?? null, ...(q.deterministicIds ?? [])]) : p.items ? p.items.map((i) => (i.parameters ?? []).map(raw)) : p.expression ?? p.value ?? null;
@@ -26,7 +31,7 @@
   const UNSURE = "vibeCAD could not confirm that everything was put back. Read the model again.";
 
   // ---- one open feature ----
-  const paramOf = (id, param) => attempt(() => model().featureIdToFeature.get(id).parameters.find((p) => p.parameterId === param));
+  const paramOf = (id, param) => attempt(() => featureOf(id).parameters.find((p) => p.parameterId === param));
 
   async function setParameter(c, id, { p, v }) {
     const key = p.parameterId, kind = paramKind(p), now = () => paramOf(id, key), done = () => holds(p, now(), v);
@@ -47,25 +52,29 @@
     if (!(await until(done, 4000))) stop("INVALID_PARAMETER", `Onshape did not take the value for ${key}`, { stored: label(plain(now())), ...(kind === "geometry" ? { accepts: filter(p.filter) } : {}) });
   }
 
+  const editorId = (c) => attempt(() => c.featureModel.get("featureId")) ?? attempt(() => c.getFeatureId());
+  const partsNow = () => ({ parts: parts().map(({ id, name, box }) => ({ id, name, box })) });
   /// Opens a feature with `open`, sets its values, waits for the result, then accepts or cancels.
-  async function throughEditor(open, ready, rows, preview) {
+  /// `setPoints` sets what is not a plain value, such as a mate's points. `report` is what a preview returns.
+  async function throughEditor(open, ready, rows, preview, { setPoints, report = partsNow } = {}) {
     const was = stored(), seen = recalculated();
     let id = null;
     try {
       selectionList().reset([]);
       open();
-      const c = await until(() => { const x = openEditor(); return x && ready(x.featureModel) ? x : null; }, 10000) ?? stop("BRIDGE_ERROR", "Onshape did not open the feature");
-      id = c.featureModel.get("featureId");
+      const c = await until(() => { const x = openEditor(); return x && ready(x.featureModel, x) ? x : null; }, 10000) ?? stop("BRIDGE_ERROR", "Onshape did not open the feature");
+      id = editorId(c);
       await settled();
       const n = seen.count();
+      if (setPoints) await setPoints(c, id);
       for (const row of rows) await setParameter(c, id, row);
-      if (rows.length) await until(() => seen.count() > n, 2000);
+      if (rows.length || setPoints) await until(() => seen.count() > n, 2000);
       await settled(300);
       // A new feature starts with an error until its result arrives.
       await until(() => !c.featureModel.getHasRegenError(), 1500);
       if (c.featureModel.getHasRegenError()) stop("REGEN_ERROR", `${attempt(() => c.featureModel.get("regenErrorMsg")) || "Onshape could not build this."} The change was cancelled.`);
       if (preview) {
-        const result = { parts: parts().map(({ id, name, box }) => ({ id, name, box })) };
+        const result = report();
         if (!(await abandon(was))) stop("BRIDGE_ERROR", `The preview was cancelled, but ${UNSURE}`);
         return { preview: result };
       }
@@ -84,7 +93,7 @@
     await wait(800);
     await settled();
     const lost = rows.filter((r) => !holds(r.p, paramOf(id, r.p.parameterId), r.v));
-    if (!model().featureIdToFeature.has(id) || (rows.length && lost.length === rows.length)) stop("REGEN_ERROR", "Onshape closed the feature without keeping the change.", stored() === was ? { applied: false } : {});
+    if (!featureOf(id) || (rows.length && lost.length === rows.length)) stop("REGEN_ERROR", "Onshape closed the feature without keeping the change.", stored() === was ? { applied: false } : {});
     return { id };
   }
 
@@ -111,3 +120,76 @@
     else list.contextMenuRollbackBarReorder(action === "roll_to_here" ? n : null);
   };
 
+  // ---- assemblies. None of this has been run live as a tool ----
+  /// A mate's points are given to Onshape's own handler for a chosen inference, as data. That call worked by hand.
+  act.addMate = ({ type, sides, rows, preview, report }) => {
+    const had = new Set(mateIds()), POINTS_IN = "mateConnectorsQuery";
+    const setPoints = async (c, id) => {
+      const list = c.featureModel.getParameter(POINTS_IN), points = c.implicitMateConnectorController;
+      if (!list || !points?.onInferenceSelected) stop("BRIDGE_ERROR", "Onshape's mate has changed, so its points cannot be chosen by reference");
+      const count = () => paramOf(id, POINTS_IN)?.queries?.length ?? 0;
+      for (const [i, s] of sides.entries()) {
+        c.setSelectionFocusToParameter(list);
+        points.onInferenceSelected({ deterministicId: s.id, secondDeterministicId: "", occurrence: s.n.getOccurrence(), inferenceType: s.code, coordinateSystem: null,
+          sourceIsFeature: false, isInContextEntity: false, isPartStudioMateConnector: false, isInstanceOrigin: false, meshPointData: null });
+        if (!(await until(() => count() === i + 1, 6000))) stop("REGEN_ERROR", `Onshape did not accept the ${s.text}. The mate was cancelled.`);
+        await settled();
+      }
+    };
+    return throughEditor(() => command("START_ASSEMBLY_TOOL", "mate", type), (m, c) => !had.has(editorId(c)) && m.getParameter(POINTS_IN) && m.getParameter("mateType"), rows, preview, { setPoints, report });
+  };
+
+  /// Onshape's list of what can be inserted only exists while its Insert panel is open. So the panel opens for a
+  /// moment; nothing in it is clicked or filled in. Everything inserted is one step in the document's history.
+  act.insertInstances = async (name, count) => {
+    const service = attempt(() => btTs.injector.AssemblyService), widget = attempt(() => btTs.injector.SelectItemWidgetService);
+    const tree = attempt(() => btTs.injector.ElementService.getDocumentController().getActiveAssemblyTreeController());
+    if (!service || !widget || !tree) stop("BRIDGE_ERROR", "Onshape's insert functions were not found");
+    const was = stored(), before = new Set(instanceIds()), panel = () => service.currentOpenAssemblyDialog;
+    const added = () => instanceIds().filter((id) => !before.has(id));
+    tree.openInsertDialog();
+    try {
+      const groups = () => attempt(() => widget.insertablesGroupsById[panel().dialogId].filter((g) => g.getIsLoaded()), []);
+      const offered = () => groups().flatMap((g) => g.getElementInsertableViewModels().flatMap((e) => [
+        ...(isAssemblyTab(e.getElementId()) ? [{ g, v: e, e }] : []), ...(e.getChildViewModels() ?? []).filter((v) => v.insertable?.deterministicId).map((v) => ({ g, v, e }))]))
+        .map((x) => ({ ...x, name: x.v.getInsertableName().trim(), tab: tabName(x.e.getElementId()) }));
+      const matches = () => offered().filter((x) => x.name === name.trim());
+      let last = -1;
+      await until(() => { const n = offered().length, still = n > 0 && n === last; last = n; return still; }, 10000, 300);
+      const hit = matches();
+      if (hit.length > 1) stop("AMBIGUOUS", `${hit.length} parts are named "${name}". Ask the user to rename one.`, { candidates: hit.map((x) => ({ name: x.name, tab: x.tab })) });
+      if (!hit.length) stop("NOT_FOUND", `This document offers no part or assembly named "${name}"`, { offered: [...new Set(offered().map((x) => x.name))].slice(0, 50) });
+      const { g, v, e } = hit[0];
+      if ([v, e].some((x) => attempt(() => x.getHasConfigurations()))) stop("UNSUPPORTED", `${name} has configurations, which vibeCAD cannot choose yet`);
+      const chosen = widget.createInsertableSelection(v.insertable, attempt(() => v.getConfigurationForCurrentInsertables()) ?? []);
+      const kinds = attempt(() => g.getFilterBar().getEligibleFilters()) ?? [0];
+      for (let i = 0; i < count; i++) {
+        let failed = null;
+        Promise.resolve(tree.insertIntoAssembly([chosen], 0, false, kinds)).catch((x) => { failed = x ?? "no reason given"; });
+        if (!(await until(() => failed || added().length === i + 1, 15000)) || failed) stop("BRIDGE_ERROR", `Onshape did not insert ${name}${failed ? `: ${failed.message ?? failed}` : ""}`);
+      }
+      await settled();
+      service.closeAssemblyInsert();
+      if (!(await until(() => !panel(), 5000))) stop("BRIDGE_ERROR", "Onshape did not finish the insert");
+    } catch (x) {
+      attempt(() => panel() && service.cancelInsertDialog());
+      const clean = await until(() => !panel() && stored() === was, 8000, 100);
+      if (x instanceof Stop) { if (clean) x.data = { ...x.data, applied: false }; else x.message += ` ${UNSURE}`; }
+      throw x;
+    }
+    await settled();
+    return added();
+  };
+
+  act.organizeInstances = async (action, list, mates) => {
+    selectionList().reset([]);
+    if (action === "delete") command(mates ? "DELETE_MATE" : "DELETE_ASSEMBLY_NODES", list);
+    else if (action === "fix" || action === "unfix") command("TOGGLE_ASSEMBLY_NODE_FIXED", list, action === "fix");
+    else if (action === "suppress" || action === "unsuppress") command(mates ? "TOGGLE_MATE_SUPPRESSED" : "TOGGLE_ASSEMBLY_NODE_SUPPRESSED", list, action === "suppress");
+    else command("TOGGLE_ASSEMBLY_NODE_VISIBILITY", list, visibility(action === "hide"));
+  };
+  act.renameInAssembly = async (n, name) => {
+    const id = n.getFeatureId();
+    btTs.injector.ElementService.getDocumentController().getActiveAssemblyTreeController().sendRenameMsg({ featureId: id, nodeId: id, elementId: location.pathname.split("/e/")[1].split("/")[0], newName: name,
+      isDefaultFeature: attempt(() => n.isDefaultFeature, false), folderType: undefined, isAuxiliaryDataFeature: attempt(() => n.isAuxiliaryDataFeature(), false) });
+  };

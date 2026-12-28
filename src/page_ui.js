@@ -12,7 +12,6 @@
     setTimeout(() => { if (pending.delete(id)) no(new Stop("BRIDGE_ERROR", "vibeCAD did not perform the input")); }, 8000);
   });
 
-  const field = (id) => attempt(() => dialog().querySelector(`.os-parameter-list-item[data-parameter-id="${CSS.escape(id)}"]`));
   const press = (key, mods = 0) => input({ k: "key", key, mods });
 
   /// Clicks the middle of an element, after checking that nothing covers it.
@@ -30,97 +29,6 @@
     const at = await until(spot, 1500);
     if (!at) stop("BRIDGE_ERROR", `${what} is covered by something else. Is the window too small?`);
     await input({ k: "click", ...at, count, button });
-  }
-
-  const cancel = async () => {
-    for (let i = 0; i < 3 && dialog(); i++) {
-      const b = dialog().querySelector("[data-automation=cancel-button]");
-      await attempt(() => click(b, { what: "Cancel" }), Promise.resolve())?.catch?.(() => {});
-      await until(() => !dialog(), 1500);
-    }
-    return !dialog();
-  };
-
-  // What the open dialog shows now.
-  const shown = {
-    choice: (e) => e.querySelector(".option.os-active")?.dataset.enumParamValue ?? null,
-    boolean: (e) => { const v = e.querySelector("[data-parameter-value]")?.dataset.parameterValue; return v === undefined ? null : v === "true"; },
-    quantity: (e) => e.querySelector("input.os-param-number")?.value ?? null,
-    text: (e) => e.querySelector("input:not([type=checkbox]), textarea")?.value ?? null,
-  };
-
-  async function setField(p, want, before) {
-    const kind = paramKind(p), id = p.parameterId;
-    const e = await until(() => { const x = field(id); return visible(x) ? x : null; }, 2500);
-    if (!e) stop("INVALID_PARAMETER", `${id} is not shown in the dialog with these values`, { only_when: rule(p.visibilityCondition) });
-    if (kind === "choice") {
-      const tab = e.querySelector(`[data-enum-param-value="${CSS.escape(want)}"]`);
-      if (tab) {
-        if (shown.choice(e) !== want) await click(tab, { what: id });
-        if (!(await until(() => shown.choice(field(id)) === want, 2000))) stop("BRIDGE_ERROR", `${id} did not change`);
-        return;
-      }
-      const label = p.optionNames[p.options.indexOf(want)], box = e.querySelector("osx-select");
-      if (!box) stop("UNSUPPORTED", `${id} uses a control vibeCAD does not know yet`);
-      if (box.innerText.trim() === label) return;
-      await click(box, { what: id });
-      const rows = await until(() => { const r = [...document.querySelectorAll("[role=option]")].filter((x) => visible(x) && x.innerText.trim() === label); return r.length ? r : null; }, 2000);
-      if (rows?.length !== 1) { await press("Escape"); stop("BRIDGE_ERROR", `The option "${label}" of ${id} was not offered exactly once`); }
-      await click(rows[0], { what: label });
-      if (!(await until(() => field(id)?.querySelector("osx-select")?.innerText.trim() === label, 2000))) stop("BRIDGE_ERROR", `${id} did not change`);
-    } else if (kind === "boolean") {
-      const now = shown.boolean(e) ?? before;
-      if (now === want) return;
-      await click(e.querySelector("label.os-param-checkbox .os-checkbox-indicator, .os-param-icon-button") ?? e, { what: id });
-      if (shown.boolean(e) !== null && !(await until(() => shown.boolean(field(id)) === want, 2000))) stop("BRIDGE_ERROR", `${id} did not change`);
-    } else if (kind === "quantity" || kind === "text") {
-      const box = e.querySelector(kind === "quantity" ? "input.os-param-number" : "input:not([type=checkbox]), textarea");
-      if (!box) stop("UNSUPPORTED", `${id} uses a control vibeCAD does not know yet`);
-      await click(box, { what: id });
-      await press("a", 2);
-      await input({ k: "text", text: want });
-      await press("Tab");
-      await wait(60);
-    } else if (kind === "geometry") {
-      const list = e.querySelector(".os-param-query-list");
-      if (!list) stop("UNSUPPORTED", `${id} uses a control vibeCAD does not know yet`);
-      if (!list.className.includes("os-param-query-list-focus")) await click(list.querySelector(".os-param-query-list-label") ?? list, { what: id });
-      if (!(await until(() => field(id)?.querySelector(".os-param-query-list-focus"), 2000))) stop("BRIDGE_ERROR", `${id} could not be activated`);
-      selectionList().reset(want.map(pickOf));
-      const count = () => field(id)?.querySelectorAll(".os-param-selection-list-entry").length;
-      if (!(await until(() => count() === want.length, 3000))) stop("INVALID_PARAMETER", `Onshape accepted ${count()} of the ${want.length} items for ${id}`, { accepts: filter(p.filter) });
-    } else stop("UNSUPPORTED", `${id} cannot be set by vibeCAD yet`);
-  }
-
-  /// Sets fields one by one, waits for Onshape's result, then accepts or cancels.
-  async function fill(rows, base, preview, report = () => ({ parts: parts().map(({ id, name, box }) => ({ id, name, box })) })) {
-    const seen = recalculated();
-    try {
-      for (const { p, v } of rows) {
-        const n = seen.count();
-        await setField(p, v, base[p.parameterId]);
-        if (["choice", "boolean"].includes(paramKind(p))) await until(() => seen.count() > n, 1200);
-      }
-      const n = seen.count();
-      await until(() => seen.count() > n, 1500);
-      await wait(180);
-      const title = dialog()?.querySelector(".ns-dialog-title.has-regen-error");
-      const error = title ? title.dataset.bsOriginalTitle ?? "Onshape could not build this" : null;
-      if (error || preview) {
-        const result = error ? null : report();
-        if (!(await cancel())) stop("BRIDGE_ERROR", "The dialog could not be closed. Ask the user to cancel it.");
-        await settled();
-        if (error) stop("REGEN_ERROR", `${error} The change was cancelled.`);
-        return result;
-      }
-      await click(dialog().querySelector("[data-automation=ok-button]"), { what: "Accept" });
-      if (!(await until(() => !dialog(), 5000))) stop("BRIDGE_ERROR", "Onshape did not accept the dialog");
-      await settled();
-      return null;
-    } catch (e) {
-      if (dialog()) { await cancel(); await settled(); }
-      throw e;
-    } finally { seen.end(); }
   }
 
   async function choose(item) {
@@ -148,67 +56,6 @@
   const uiEntry = {
     inputDone: (id, error) => { const p = pending.get(id); pending.delete(id); if (p) error ? p.no(new Stop("BRIDGE_ERROR", error)) : p.yes(); },
     input,
-  };
-
-  act.insertPart = async (part, added) => {
-    const close = async () => { if (insertDialog()) { await click(insertDialog().querySelector(".ns-dialog-button-cancel"), { what: "Cancel" }); await until(() => !insertDialog(), 2000); } };
-    await click(toolButton("insertPartOrAssembly"), { what: "Insert" });
-    if (!(await until(insertDialog, 4000))) stop("BRIDGE_ERROR", "The insert dialog did not open");
-    const names = () => [...(insertDialog()?.querySelectorAll(".child-item-container .select-item-dialog-item-name") ?? [])].filter(visible);
-    let last = -1;
-    await until(() => { const n = names().length, same = n > 0 && n === last; last = n; return same; }, 5000, 300);
-    const offered = names(), hit = offered.filter((e) => e.textContent.trim() === part.trim());
-    if (hit.length !== 1) {
-      const list = offered.map((e) => e.textContent.trim());
-      await close();
-      if (hit.length) stop("AMBIGUOUS", `${hit.length} parts are named "${part}". Ask the user to insert it, or rename one.`);
-      stop("NOT_FOUND", `The insert dialog does not offer a part named "${part}"`, { parts: list });
-    }
-    await click(hit[0], { what: part });
-    if (!(await until(added, 8000))) { await close(); stop("BRIDGE_ERROR", "Nothing was inserted. It may need a configuration, which vibeCAD cannot choose yet."); }
-    const ok = insertDialog()?.querySelector(".ns-dialog-button-ok");
-    if (ok) await click(ok, { what: "Accept" });
-    if (!(await until(() => !insertDialog(), 4000))) stop("BRIDGE_ERROR", "The part was inserted but the dialog stayed open. Ask the user to close it.");
-  };
-
-  const insertDialog = () => { const e = document.querySelector("#assembly-insert-dialog"); return visible(e) ? e : null; };
-  const toolButton = (command) => [...document.querySelectorAll(`[command-id="${command}"]`)].find((e) => visible(e) && !e.classList.contains("disabled"))
-    ?? stop("UNSUPPORTED", `Onshape does not offer ${command} here`);
-  act.addMate = async ({ sides, rows, base, preview, report }) => {
-    selectionList().reset([]);
-    await click(toolButton("mate"), { what: "Mate" });
-    if (!(await until(() => field("mateConnectorsQuery"), 5000))) { await cancel(); stop("BRIDGE_ERROR", "The mate dialog did not open"); }
-    await wait(400);
-    try {
-      const kind = rows.find((r) => r.p.parameterId === "mateType");
-      await setField(kind.p, kind.v, base.mateType);
-      const list = () => field("mateConnectorsQuery")?.querySelector(".os-param-query-list");
-      if (!list()?.className.includes("os-param-query-list-focus")) await click(list()?.querySelector(".os-param-query-list-label") ?? list(), { what: "Mate connectors" });
-      if (!(await until(() => list()?.className.includes("os-param-query-list-focus"), 2000))) stop("BRIDGE_ERROR", "The mate connector list could not be activated");
-      const count = () => field("mateConnectorsQuery")?.querySelectorAll(".os-param-selection-list-entry").length ?? 0;
-      for (const [i, s] of sides.entries()) {
-        const c = attempt(() => btTs.injector.ElementService.getDocumentController().getActiveMateListController().getActiveFeatureController().implicitMateConnectorController);
-        if (!c?.onInferenceSelected) stop("BRIDGE_ERROR", "Onshape's mate dialog has changed, so the point cannot be chosen by reference");
-        c.onInferenceSelected({ deterministicId: s.id, secondDeterministicId: "", occurrence: s.n.getOccurrence(), inferenceType: s.code, coordinateSystem: null,
-          sourceIsFeature: false, isInContextEntity: false, isPartStudioMateConnector: false, isInstanceOrigin: false, meshPointData: null });
-        if (!(await until(() => count() === i + 1, 6000))) stop("REGEN_ERROR", `Onshape did not accept the ${s.text}. The mate was cancelled.`);
-        await wait(200);
-      }
-      return await fill(rows.filter((r) => r !== kind), base, preview, report);
-    } catch (e) {
-      if (dialog()) { await cancel(); await settled(); }
-      throw e;
-    }
-  };
-
-  // "Unfix", "Unsuppress" and "Show" have not been seen in the menu. If a label differs, choose() refuses.
-  const INSTANCE_MENU = { fix: "Fix", unfix: "Unfix", suppress: "Suppress", unsuppress: "Unsuppress", hide: "Hide", show: "Show", delete: "Delete" };
-  act.organizeInstance = async (action, id, name) => {
-    const row = rowOf(id), leaf = row && [...row.querySelectorAll("*")].find((e) => !e.children.length && visible(e) && e.textContent.trim() === name);
-    if (!leaf) stop("BRIDGE_ERROR", `${name} is not visible in the instance list`);
-    selectionList().reset([]);
-    await click(leaf, { button: "right", what: name });
-    await choose(INSTANCE_MENU[action]);
   };
 
   act.setCode = async (ed, text) => {

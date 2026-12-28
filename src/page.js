@@ -346,8 +346,8 @@
     if (a.part || a.feature) stop("INVALID_PARAMETER", "With an instance, part and feature do not apply");
     const n = findInstance(a.instance), id = idOf(n);
     const out = within(n, () => query_geometry(a));
-    out.items.forEach((e) => { e.instance = id; delete e.feature; delete e.feature_id; });
-    return { ...out, sizes: "mm, in the part's own coordinates. get_assembly has the instance's position" };
+    out.items.forEach((e) => { e.instance = id; e.in_assembly = inAssemblyOf(n, e); delete e.feature; delete e.feature_id; });
+    return { ...out, sizes: "mm, in the part's own coordinates. in_assembly is the same place seen from the assembly" };
   };
   const query_geometry = (a) => {
     const dir = a.facing ? AXES[String(a.facing).toLowerCase()] ?? stop("INVALID_PARAMETER", "facing must be one of +X -X +Y -Y +Z -Z") : null;
