@@ -25,7 +25,8 @@ const styling = make("button", { type: "button", textContent: "Style" });
 onClick(styling, () => { open = open === "style" ? null : "style"; draw(); });
 // terminal.js puts its buttons here.
 const slot = make("span", { className: "slot" });
-const bar = make("div", { className: "bar" }, make("span", { className: "logo" }, "vibe", make("b", { textContent: "CAD" })), toggle, label, detail, read, slot, activity, styling, documents, reload);
+const yolo = make("b", { className: "yolo", textContent: "YOLO", title: "Agents change the model without asking. Change this under Activity.", hidden: true });
+const bar = make("div", { className: "bar" }, make("span", { className: "logo" }, "vibe", make("b", { textContent: "CAD" })), toggle, label, yolo, detail, read, slot, activity, styling, documents, reload);
 const card = make("div", { className: "panel pop card", hidden: true }), panel = make("div", { className: "panel pop", hidden: true });
 let open = null, cardId = null, panelText = "";
 const send = (msg) => control(JSON.stringify(msg));
@@ -57,7 +58,7 @@ function drawCard() {
     ...(!a.always_ask && a.rules.length ? [make("p", { className: "dim", textContent: `Rule: ${a.rules.join(", ")}` })] : []), note, make("div", { className: "row" }, ...buttons));
 }
 
-const MODES = { plan: ["Plan", "Agents can look and suggest, but change nothing"], ask: ["Ask", "Each edit asks you, unless a rule allows it"], "accept-edits": ["Accept edits", "Edits run directly. Deleting and similar still ask"] };
+const MODES = { plan: ["Plan", "Agents can look and suggest, but change nothing"], ask: ["Ask", "Each edit asks you, unless a rule allows it"], "accept-edits": ["Accept edits", "Edits run directly. Deleting and similar still ask"], yolo: ["Yolo", "Nothing asks, not even deleting. Rules under Never allowed still hold"] };
 function drawPanel() {
   panel.hidden = !open;
   activity.setAttribute("aria-expanded", String(open === "activity")); styling.setAttribute("aria-expanded", String(open === "style"));
@@ -147,6 +148,7 @@ const css = make("style", { textContent: `${TUI}
   .set input[type=checkbox]{width:15px;height:15px} .set input[type=color]{height:18px;width:44px;padding:0;border:1px solid var(--line);border-radius:4px;background:none}
   .presets{display:grid;grid-template-columns:repeat(4,1fr)} .preset{display:flex;align-items:center;padding:5px 7px;font-size:11.5px} .preset i{width:8px;height:12px;flex:none} .preset i:first-child{border-radius:3px 0 0 3px;box-shadow:inset 0 0 0 1px #fff3} .preset i:nth-child(3){border-radius:0 3px 3px 0;margin-right:6px}
   .preset[aria-pressed=true]{border-color:var(--a)!important;background:var(--soft)}
+  .yolo{flex:none;background:var(--a);color:var(--b);padding:2px 5px;margin-left:6px;font-size:11px} .yolo[hidden]{display:none}
   .detail{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.4;color:var(--dim);padding:0 8px}
   .slot{display:flex;gap:4px} .read{color:var(--dim);white-space:nowrap;padding-right:6px} strong{font-weight:600;text-transform:lowercase} .logo{flex:none;font-weight:700;font-size:14px;color:var(--a);padding-right:8px} .logo b{background:var(--a);color:var(--b);padding:2px 3px;margin-left:1px}
   .switch{flex:none;width:auto;padding:4px 6px;color:var(--dim);font-size:15px;line-height:1} .knob::before{content:"○"} .on .knob::before{content:"●";color:var(--a)}
@@ -174,6 +176,7 @@ function draw() {
   label.textContent = state.sharing === null ? "Connecting" : state.busy ? "Agent is editing" : on ? "On" : "Off";
   detail.textContent = scriptFailed && !appShown() ? "Onshape did not finish loading: the network changed. Retrying."
     : on ? state.detail || "" : state.sharing === false ? "Agents cannot see Onshape" : "";
+  yolo.hidden = state.rules?.mode !== "yolo";
   drawCard(); drawPanel();
   read.textContent = on ? (state.read_at ? `Agent read ${ago(state.read_at)}` : "Not read by an agent yet") : "";
 }

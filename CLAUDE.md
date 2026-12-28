@@ -34,4 +34,4 @@ python3 tests/sketch_e2e.py                          # edit_sketch, on a stand-i
 - Never guess: anything vibeCAD cannot read is reported as unknown.
 - Never read cookies, tokens or sign-in pages.
 - Test live changes only in the Onshape document `throwaway`.
-- Never answer an agent's or Onshape's permission question for the user, and never add a flag that skips approvals.
+- Never answer an agent's or Onshape's permission question for the user. Only `yolo` mode skips approvals, and only the user can turn it on, in the Activity panel.

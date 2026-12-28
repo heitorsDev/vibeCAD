@@ -63,6 +63,9 @@ try:
     r = tool("edit_feature", cwd=T + "/project", revision=rev(), to=9); assert r["error"]["code"] == "DENIED" and page()["depth"] == 1; ok("project rules can deny")
     press("Activity"); press("Plan"); r = tool("edit_feature", revision=rev(), to=9)
     assert r["applied"] is False and page()["depth"] == 1; ok("plan mode changes nothing"); press("Ask"); press("Activity")
+    press("Activity"); press("Yolo"); d = page()["applied"]; r = tool("organize_features", revision=rev(), action="delete", to=1); assert r["ok"] and page()["applied"] == d + 1, r
+    r = tool("ask_user_to_pick", message="Pick"); assert r["error"]["code"] == "UNSUPPORTED", r; assert 'yolo' in open(T + "/config/permissions.toml").read()
+    r = tool("edit_feature", cwd=T + "/project", revision=rev(), to=9); assert r["error"]["code"] == "DENIED"; ok("yolo asks nothing, but deny rules hold"); press("Ask"); press("Activity")
     assert run("status")["target"]["document"] == "Doc A"; ok("document text stays text in the card")
     n = len(page()["clicks"]); r = tool("highlight", items=[]); assert r["ok"] and len(page()["clicks"]) == n + 1 and page()["clicks"][-1][:2] == [300, 400], page()["clicks"]; ok("tool input lands where it should in a small window")
     out = {}; th = threading.Thread(target=lambda: out.update(tool("ask_user_to_pick", message="Pick the hole"))); th.start(); press("Use my selection"); th.join(10)
