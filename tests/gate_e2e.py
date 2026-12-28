@@ -74,7 +74,10 @@ try:
     r = asked("Deny", to=7); assert r["error"]["code"] == "DENIED"; ok("a rules file edited behind your back is not trusted")
     # ---- the user's own rules ----
     ctx = pathlib.Path(T + "/config/context"); assert "Do not choose for me" in (ctx / "CLAUDE.md").read_text() and (ctx / "app.md").exists(); ok("the global rules exist by default")
-    def hook(session, *cmd): return subprocess.run([BIN, *(cmd or ["context"])], env=env, input=json.dumps({"session_id": session}), capture_output=True, text=True).stdout
+    def hook(session, *cmd, cwd=T + "/project/sub"): return subprocess.run([BIN, *(cmd or ["context"])], env=env, input=json.dumps({"session_id": session, "cwd": cwd}), capture_output=True, text=True).stdout
+    here = lambda *a: subprocess.run([BIN, "here", *a], env=env, cwd=T + "/project", capture_output=True, text=True).stdout
+    os.mkdir(T + "/project/sub"); assert hook("s-0") == ""; here("on"); assert "Doc A" in hook("s-0") and hook("s-0", cwd=T) == ""; ok("the hook speaks only in chosen folders")
+    here("off"); assert hook("s-0") == ""; here("on"); ok("a folder can be turned off again")
     a, b, c = hook("s-1"), hook("s-1"), hook("s-2")
     assert "Do not choose for me" in a and "undo_change" in a and "Do not choose for me" not in b and "Unchanged" in b and "Do not choose for me" in c, (a, b); ok("a prompt brings the rules once per session")
     hook("s-1", "context-reset"); assert "Do not choose for me" in hook("s-1"); ok("and again after the conversation was shortened")

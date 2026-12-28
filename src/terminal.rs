@@ -70,7 +70,7 @@ impl Agent {
                 c.env_remove(k);
             }
         }
-        c.env("TERM", "xterm-256color").env("COLORTERM", "truecolor").env_remove("KITTY_WINDOW_ID").env_remove("TERM_PROGRAM");
+        c.env(crate::folders::TERMINAL_VAR, "1").env("TERM", "xterm-256color").env("COLORTERM", "truecolor").env_remove("KITTY_WINDOW_ID").env_remove("TERM_PROGRAM");
         Ok(c)
     }
 }

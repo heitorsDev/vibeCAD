@@ -48,7 +48,7 @@ class H(http.server.BaseHTTPRequestHandler):
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); srv.daemon_threads = True
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 tmp = tempfile.TemporaryDirectory(prefix="osb-", ignore_cleanup_errors=True)
-env = {**os.environ, "VIBECAD_TEST_HOST": "127.0.0.1", "VIBECAD_HEADLESS": "1",
+env = {**os.environ, "VIBECAD_TEST_HOST": "127.0.0.1", "VIBECAD_HEADLESS": "1", "VIBECAD_TERMINAL": "1",
        "VIBECAD_RUNTIME": tmp.name + "/run", "VIBECAD_PROFILE": tmp.name + "/profile", "VIBECAD_CONFIG": tmp.name + "/config"}
 os.mkdir(tmp.name + "/run")
 run = lambda *a, **k: subprocess.run([BIN, *a], env=env, capture_output=True, text=True, **k)
