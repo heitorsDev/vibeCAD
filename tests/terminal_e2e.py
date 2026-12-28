@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""End-to-end test of the terminal, the inline box and the style: real Chromium (headless), mock page, fake agent."""
+import base64, http.server, json, os, pathlib, signal, socket, subprocess, sys, tempfile, threading, time
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+BIN = ROOT / "target/release/onshape-bridge"
+PAGE = """<!doctype html><title>mock doc | Part Studio 1</title><style>body{margin:0}
+.navbar{position:fixed;left:0;right:0;top:0;height:40px;background:#dde}.os-content-container{position:fixed;left:0;right:0;top:40px;bottom:0;background:#eef}</style>
+<nav class="navbar fixed-top"></nav><div class="os-content-container"><input id="field"><div id="canvas" tabindex="0" style="width:300px;height:200px;background:#cde"></div></div><script>
+const subject=()=>{const f=new Set();return{subscribe(g){f.add(g);return{unsubscribe:()=>f.delete(g)}},fire(v){f.forEach(g=>g(v))}}};
+const list={_listName:'selectionList',items:[],eventObservable:subject(),toArray(){return this.items}};
+const model={numberOfDefaultFeaturesInPartStudio:4,regenErrors:{errors:[]},nodesChangedSubject:subject(),isOperationInProgressSubject:subject()};
+window.btTs={selectionMgr:{getAllSelectionLists:()=>[list],getElementModelForUsage:()=>model,
+ getFeatureAssociatedWithSelection:()=>({gbtmfeature:{name:'Extrude 1',featureId:'F1'}})}};
+const face=id=>({selectionId:id,type:0,entityMetaData:{geometries:[{surfaceType:0}],bodyMetaData:{name:'<b>Part</b>'}}});
+const point=id=>({selectionId:id,type:0,entityMetaData:{geometries:[{}]}});
+window.pick=(...ids)=>{list.items=ids.map(i=>i[0]==='V'?point(i):face(i));list.eventObservable.fire()};
+window.seen=[];
+for(const t of ['keydown','keypress','keyup','beforeinput','input','paste'])for(const c of [true,false])
+ for(const o of [window,document])o.addEventListener(t,e=>seen.push(t+':'+(e.key||e.data||'')),c);
+</script>"""
+
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(PAGE.encode())
+
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); srv.daemon_threads = True
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+tmp = tempfile.TemporaryDirectory(prefix="osb-", ignore_cleanup_errors=True); T = tmp.name
+for d in ["run", "bin", "cfg", "claude"]: os.mkdir(f"{T}/{d}")
+# A full-screen program in raw mode: logs what it gets, and shows its size.
+FAKE = f"""#!/usr/bin/env python3
+import json, os, shutil, signal, sys, tty
+log = open({T + '/log'!r}, "a", buffering=1); say = lambda **v: log.write(json.dumps(v) + "\\n")
+say(pid=os.getpid(), args=sys.argv[1:], cwd=os.getcwd(), tty=os.isatty(0), leaked=[k for k in os.environ if k == "CLAUDECODE"])
+def draw(*_):
+    s = shutil.get_terminal_size(); say(size=list(s)); os.write(1, f"\\x1b[2J\\x1b[HFAKE {{s.columns}}x{{s.lines}}\\r\\n".encode())
+signal.signal(signal.SIGWINCH, draw); tty.setraw(0); draw()
+while data := os.read(0, 65536):
+    say(got=data.decode())
+    if data == b"m": os.write(1, b"\\r\\nAllow?\\r\\n\\xe2\\x9d\\xaf 1. Yes\\r\\n  2. No\\r\\n")
+    elif data == b"c": draw()
+    elif data == b"q": sys.exit(3)
+    else: os.write(1, data.replace(b"\\x1b", b"^"))
+"""
+pathlib.Path(f"{T}/bin/fake").write_text(FAKE); os.chmod(f"{T}/bin/fake", 0o755)
+pathlib.Path(f"{T}/log").touch()
+env = {**os.environ, "ONSHAPE_BRIDGE_TEST_HOST": "127.0.0.1", "ONSHAPE_BRIDGE_HEADLESS": "1", "ONSHAPE_BRIDGE_RUNTIME": f"{T}/run", "ONSHAPE_BRIDGE_CONFIG": f"{T}/cfg",
+       "ONSHAPE_BRIDGE_PROFILE": f"{T}/data/profile", "ONSHAPE_BRIDGE_CLAUDE": f"{T}/bin/fake", "ONSHAPE_BRIDGE_CODEX": f"{T}/bin/fake", "CLAUDECODE": "1", "CLAUDE_CONFIG_DIR": f"{T}/claude"}
+env.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
+url = f"http://127.0.0.1:{srv.server_port}/documents/aaa/w/bbb/e/ccc"
+run = lambda *a: subprocess.run([BIN, *a], env=env, capture_output=True, text=True)
+def ok(name): print("ok  ", name)
+
+def raw(line):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(15); s.connect(f"{T}/run/onshape-bridge/daemon.sock")
+    s.sendall(line.encode() + b"\n"); return json.loads(s.makefile().readline())
+def cdp(method, **params):
+    r = raw("test_cdp " + json.dumps({"method": method, "params": params}))
+    if "error" in r: raise RuntimeError(r["error"])
+    return r["result"]
+def page(js):
+    r = cdp("Runtime.evaluate", expression=js, returnByValue=True)
+    assert "exceptionDetails" not in r, r
+    return r["result"].get("value")
+
+def tree():
+    """The closed shadow roots, which only the debugging pipe can see."""
+    out = []
+    def walk(n, inside):
+        if inside: out.append(n)
+        for c in n.get("children", []): walk(c, inside)
+        for c in n.get("shadowRoots", []): walk(c, inside or c["shadowRootType"] == "closed")
+    walk(cdp("DOM.getDocument", depth=-1, pierce=True)["root"], False)
+    return out
+def on(node, body):
+    obj = cdp("DOM.resolveNode", nodeId=node["nodeId"])["object"]["objectId"]
+    return cdp("Runtime.callFunctionOn", objectId=obj, returnByValue=True, functionDeclaration="function(){" + body + "}")["result"].get("value")
+def attrs(n): a = n.get("attributes", []); return dict(zip(a[::2], a[1::2]))
+def find(cls=None, tag=None, text=None, label=None, which=0):
+    hits = [n for n in tree() if n["nodeType"] == 1 and (cls is None or cls in attrs(n).get("class", "").split()) and (tag is None or n["localName"] == tag)
+            and (label is None or attrs(n).get("aria-label") == label)]
+    hits = [n for n in hits if text is None or on(n, "return this.textContent") == text]
+    return hits[which] if hits else None
+shown = lambda n: bool(n) and on(n, "return this.getClientRects().length>0")
+def until(f, what, limit=10):
+    end = time.time() + limit
+    while time.time() < end:
+        try:
+            if v := f(): return v
+        except (RuntimeError, OSError, json.JSONDecodeError): pass
+        time.sleep(0.05)
+    shot("failure")
+    raise SystemExit(f"FAIL: {what}\nlog: {log()[-6:]}")
+def mouse(x, y):
+    for t in ["mouseMoved", "mousePressed", "mouseReleased"]:
+        cdp("Input.dispatchMouseEvent", type=t, x=x, y=y, **({} if t == "mouseMoved" else {"button": "left", "clickCount": 1}))
+def click(text, box=None):
+    def go():
+        for n in [n for n in tree() if n["nodeType"] == 1 and n["localName"] in ("button", "select")]:
+            r = on(n, "const r=this.getBoundingClientRect();return [this.textContent,r.width>0&&!this.disabled,r.x+r.width/2,r.y+r.height/2,!!this.closest('.box')]")
+            if r[0] == text and r[1] and (box is None or r[4] == box): mouse(r[2], r[3]); return True
+    until(go, f"button {text!r} can be pressed")
+def key(k, code, vk, mod=0, text=""):
+    cdp("Input.dispatchKeyEvent", type="keyDown", key=k, code=code, windowsVirtualKeyCode=vk, modifiers=mod, **({"text": text} if text else {}))
+    cdp("Input.dispatchKeyEvent", type="keyUp", key=k, code=code, windowsVirtualKeyCode=vk, modifiers=mod)
+def type_(s):
+    for c in s: key(c, "Space" if c == " " else "Key" + c.upper(), ord(c.upper()), text=c)
+enter = lambda: key("Enter", "Enter", 13, text="\r"); escape = lambda: key("Escape", "Escape", 27); shortcut = lambda: key("i", "KeyI", 73, 2)
+def shot(name):
+    if len(sys.argv) > 1: pathlib.Path(sys.argv[1], name + ".png").write_bytes(base64.b64decode(cdp("Page.captureScreenshot")["data"]))
+def size(w, h=720): cdp("Emulation.setDeviceMetricsOverride", width=w, height=h, deviceScaleFactor=1, mobile=False); time.sleep(0.3)
+log = lambda: [json.loads(l) for l in open(f"{T}/log")]
+got = lambda: "".join(e.get("got", "") for e in log())
+starts = lambda: [e for e in log() if "pid" in e]
+def alive(pid):
+    try: return pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError: return False
+def screen(): return on(find("xterm-rows"), "return this.innerText") if find("xterm-rows") else ""
+def right(sel): return page(f"innerWidth-document.querySelector('{sel}').getBoundingClientRect().right")
+def css(sel, prop): return page(f"getComputedStyle(document.querySelector('{sel}')).{prop}")
+def start():
+    p = subprocess.Popen([BIN, "start", url], env=env)
+    until(lambda: json.loads(run("status").stdout)["available"] and find(tag="button", text="Agent"), "bridge starts", 20); size(1280)
+    return p
+
+daemon = start()
+try:
+    # ---- the look
+    until(lambda: right(".os-content-container") == 8, "Onshape is an inset card")
+    assert page("document.querySelector('.os-content-container').getBoundingClientRect().left") == 8 and css(".os-content-container", "borderBottomLeftRadius") == "12px"; ok("Onshape is a rounded inset card")
+    click("Style"); until(lambda: find("set"), "style panel")
+    gap = next(n for n in tree() if n["localName"] == "input" and attrs(n).get("type") == "range" and attrs(n).get("max") == "32")
+    on(gap, "this.focus()"); [key("ArrowRight", "ArrowRight", 39) for _ in range(4)]
+    until(lambda: right(".os-content-container") == 12, "a slider moves the layout at once")
+    until(lambda: json.loads(pathlib.Path(f"{T}/cfg/style.json").read_text())["gap"] == 12, "the style is saved"); ok("the Style panel changes and saves settings")
+    click("Reset"); until(lambda: right(".os-content-container") == 8, "reset"); click("Style"); ok("reset")
+
+    # ---- the terminal
+    click("Agent"); until(lambda: shown(find("side")), "terminal opens")
+    until(lambda: right(".os-content-container") == 460 and right(".navbar") == 460, "Onshape makes room"); ok("Onshape makes room for the terminal")
+    click("Claude Code"); until(lambda: "FAKE" in screen(), "the program shows"); s = starts()[0]
+    assert s["tty"] and not s["leaked"] and s["cwd"].endswith("/data/workspace") and "--mcp-config" in s["args"], s; ok("a real terminal, in its own folder, with the bridge's tools")
+    cols = [e["size"] for e in log() if "size" in e][-1][0]; assert 45 < cols < 75, cols; shot("terminal")
+    page("seen.length=0"); time.sleep(0.3); type_("hello world"); enter(); key("c", "KeyC", 67, 2)
+    until(lambda: got().endswith("hello world\r\x03"), "keys arrive"); assert "hello world" in screen()
+    leaked = page("JSON.stringify(seen)"); assert leaked in ("[]", "") or "h" not in [x.split(":")[1] for x in json.loads(leaked)], leaked; ok("typing reaches the program, and the page sees none of it")
+    cdp("Input.insertText", text="ação"); until(lambda: got().endswith("ação"), "composed text arrives"); ok("accents arrive")
+    n = len(got()); page("document.execCommand('insertText',false,'evil'); for(const t of ['keydown','keypress'])document.activeElement.dispatchEvent(new KeyboardEvent(t,{key:'x',keyCode:88,charCode:120,bubbles:true}))"); time.sleep(0.4)
+    assert len(got()) == n, got()[n:]; ok("a page script cannot type into the terminal")
+    size(1000); until(lambda: [e["size"] for e in log() if "size" in e][-1][0] <= cols, "resize"); size(1280)
+
+    # ---- the inline box
+    page("document.querySelector('#canvas').focus(); pick('F1','F2')"); until(lambda: shown(find(tag="button", text="Ask")), "Ask shows with a selection")
+    mouse(150, 200); key("i", "KeyI", 73, 2); until(lambda: shown(find("box")) and "2 planar faces" in on(find("box"), "return this.innerText"), "box opens"); shot("box")
+    page("pick('F9')"); type_("make these thicker"); n = len(got()); enter()
+    until(lambda: got()[n:].endswith("\x1b[201~\r"), "prompt arrives"); sent = got()[n:]
+    assert sent.startswith("\x1b[200~make these thicker\n") and '"F1"' in sent and '"F2"' in sent and '"F9"' not in sent, sent; ok("Ctrl+I sends the prompt with the selection as it was")
+    assert not shown(find("box")); assert page("document.activeElement.id") == "canvas"; ok("the keyboard goes back to Onshape")
+    on(find(tag="textarea", cls="xterm-helper-textarea"), "this.focus()"); type_("m"); until(lambda: "1. Yes" in screen(), "menu")
+    n = len(got()); click("Ask"); until(lambda: find("box") and "1 planar face" in on(find("box"), "return this.innerText"), "box"); type_("go on"); enter(); time.sleep(0.6)
+    assert len(got()) == n and "waiting for an answer" in on(find("box"), "return this.innerText"); ok("a prompt never answers the agent's own question"); escape()
+    on(find(tag="textarea", cls="xterm-helper-textarea"), "this.focus()"); type_("c"); until(lambda: "1. Yes" not in screen(), "menu gone")
+
+    # ---- it outlives the page
+    pid = s["pid"]; cdp("Page.reload"); time.sleep(0.5); until(lambda: "FAKE" in screen(), "the screen comes back"); assert alive(pid) and len(starts()) == 1; ok("the program and its screen survive a reload")
+    click("Hide"); until(lambda: right(".os-content-container") == 8, "hidden"); assert alive(pid); click("Agent ●"); ok("hiding keeps it running")
+
+    # ---- the switch
+    page("pick('F1')"); until(lambda: shown(find(tag="button", text="Ask")), "Ask"); click("Ask"); until(lambda: "1 planar face" in on(find("box"), "return this.innerText"), "box")
+    run("share", "off") if False else mouse(24, 17); type_("quiet"); time.sleep(0.4); on(find(tag="textarea", label="Ask about this selection"), "this.focus()"); type_("quiet"); n = len(got()); enter()
+    until(lambda: got()[n:].endswith("\r"), "sent"); assert "F1" not in got()[n:], got()[n:]; mouse(24, 17); ok("with the bridge off, no context is sent")
+
+    # ---- the end
+    click("End"); until(lambda: not alive(pid) and find("welcome") and shown(find("welcome")), "End ends it"); ok("End ends the program")
+    page("pick('F1')"); until(lambda: shown(find(tag="button", text="Ask")), "Ask"); click("Ask"); until(lambda: "1 planar face" in on(find("box"), "return this.innerText"), "box"); type_("start with this"); enter()
+    until(lambda: len(starts()) == 2, "starts for a prompt"); a = starts()[1]["args"]; assert a[-2] == "--" and a[-1].startswith("start with this\n") and '"F1"' in a[-1], a; ok("a prompt starts the agent if none runs")
+    until(lambda: "FAKE" in screen(), "shows"); on(find(tag="textarea", cls="xterm-helper-textarea"), "this.focus()"); type_("q"); until(lambda: "ended" in (on(find("welcome"), "return this.innerText") or ""), "exit is explained"); ok("a program that fails says so")
+    click("Codex"); until(lambda: len(starts()) == 3, "codex"); assert any("mcp_servers.onshape.command" in x for x in starts()[2]["args"]); pid = starts()[2]["pid"]; ok("Codex gets the bridge's tools")
+    until(lambda: "FAKE" in screen(), "shows"); run("stop"); daemon.wait(15); assert not alive(pid); ok("closing the window ends the program")
+    daemon = start(); until(lambda: shown(find("side")), "stays open"); ok("the open terminal panel is remembered")
+    click("Claude Code"); until(lambda: len(starts()) == 4, "starts"); daemon.kill(); daemon.wait(); until(lambda: not alive(starts()[3]["pid"]), "dies with the bridge"); ok("a killed bridge leaves no program behind")
+finally:
+    run("stop"); daemon.poll() is None and daemon.kill()
+    subprocess.run(["pkill", "-f", f"user-data-dir={T}/data/profile"])
+print("all passed")

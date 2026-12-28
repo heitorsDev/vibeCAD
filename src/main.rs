@@ -1,10 +1,10 @@
 mod browser;
 mod context;
-mod copilot;
 mod daemon;
 mod gate;
-mod harness;
 mod mcp;
+mod style;
+mod terminal;
 mod tools;
 
 use std::process::ExitCode;

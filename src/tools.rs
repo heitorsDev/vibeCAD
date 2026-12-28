@@ -101,7 +101,7 @@ pub fn run(call: &Value, state: &Mutex<State>, turn: &Mutex<()>, pipe: &Pipe) ->
     if kind == "pick" {
         let client = client_name(&call);
         let message: String = call["args"]["message"].as_str().unwrap_or("Select geometry").chars().take(200).collect();
-        let asked = question(json!({ "kind": "pick", "client": client, "message": message }), &session, state, pipe);
+        let asked = question(json!({ "kind": "pick", "client": client, "message": message }), state, pipe);
         return match asked {
             Some(a) if a.choice == "picked" => {
                 let st = state.lock().unwrap();
@@ -140,9 +140,14 @@ pub fn active<T>(state: &Mutex<State>, session: &str, pipe: &Pipe, f: impl FnOnc
         std::thread::sleep(Duration::from_millis(250));
     }
     let scale = room.as_ref().and_then(|r| r["scale"].as_f64()).unwrap_or(1.0);
-    state.lock().unwrap().active = Some((session.to_string(), scale));
+    let mark = |active| {
+        let mut st = state.lock().unwrap();
+        st.active = active;
+        update_headers(&st, pipe);
+    };
+    mark(Some((session.to_string(), scale)));
     let out = f();
-    state.lock().unwrap().active = None;
+    mark(None);
     if room.is_some() {
         let _ = pipe.call(Some(session), "Emulation.clearDeviceMetricsOverride", json!({}), limit);
     }
@@ -202,7 +207,7 @@ fn edit(call: &Value, name: &str, session: &str, state: &Mutex<State>, pipe: &Pi
             return json!({ "ok": true, "applied": false, "plan": plan,
                 "message": "Plan mode: nothing was changed. The user can change the mode in the Onshape header." })
         }
-        Decision::Ask if !preview => match ask(&client, &request, &plan, session, state, pipe) {
+        Decision::Ask if !preview => match ask(&client, &request, &plan, state, pipe) {
             Err(e) => return e,
             Ok(n) => note = n,
         },
@@ -250,7 +255,8 @@ fn edit(call: &Value, name: &str, session: &str, state: &Mutex<State>, pipe: &Pi
 }
 
 /// Shows a card in the window and waits for a real click on it.
-fn question(mut card: Value, session: &str, state: &Mutex<State>, pipe: &Pipe) -> Option<Answer> {
+fn question(mut card: Value, state: &Mutex<State>, pipe: &Pipe) -> Option<Answer> {
+    let card_text = format!("{} {}", card["client"].as_str().unwrap_or("An agent"), if card["kind"] == "pick" { "asks you to select something" } else { "wants to change the model" });
     let (tx, rx) = mpsc::channel();
     {
         let mut st = state.lock().unwrap();
@@ -259,7 +265,7 @@ fn question(mut card: Value, session: &str, state: &Mutex<State>, pipe: &Pipe) -
         st.pending = Some((st.asks, tx, card));
         update_headers(&st, pipe);
     }
-    pipe.send(Some(session), "Page.bringToFront", json!({}));
+    notify(&card_text);
     let answer = rx.recv_timeout(ANSWER_LIMIT).ok();
     let mut st = state.lock().unwrap();
     st.pending = None;
@@ -267,11 +273,23 @@ fn question(mut card: Value, session: &str, state: &Mutex<State>, pipe: &Pipe) -
     answer
 }
 
+/// A desktop notification. The window is never raised: that would take your focus and pointer.
+fn notify(text: &str) {
+    if std::env::var_os("ONSHAPE_BRIDGE_HEADLESS").is_none() {
+        let quiet = std::process::Stdio::null;
+        let note = std::process::Command::new("notify-send").args(["--app-name=Onshape Bridge", "Onshape Bridge", text])
+            .stdin(quiet()).stdout(quiet()).stderr(quiet()).spawn();
+        if let Ok(mut child) = note {
+            std::thread::spawn(move || child.wait());
+        }
+    }
+}
+
 /// Asks you to approve a change.
-fn ask(client: &str, r: &Request, plan: &Value, session: &str, state: &Mutex<State>, pipe: &Pipe) -> Result<String, Value> {
+fn ask(client: &str, r: &Request, plan: &Value, state: &Mutex<State>, pipe: &Pipe) -> Result<String, Value> {
     let rules = if r.always_ask { vec![] } else { Gate::rules_for(r) };
     let answer = question(json!({ "kind": "edit", "client": client, "tool": r.tool, "place": plan["place"], "changes": plan["changes"],
-        "affects": plan["affects"], "rules": rules, "always_ask": r.always_ask }), session, state, pipe);
+        "affects": plan["affects"], "rules": rules, "always_ask": r.always_ask }), state, pipe);
     let mut st = state.lock().unwrap();
     let out = match answer {
         None => Err(fail("DENIED", "The user did not answer in time, so nothing was changed. Do not repeat it unless they ask.")),
@@ -315,6 +333,7 @@ pub fn control(msg: &Value, st: &mut State) -> Result<(), String> {
             st.gate.mode = msg["mode"].as_str().and_then(Mode::parse).ok_or("unknown mode")?;
             st.gate.save()
         }
+        Some("style") => crate::style::change(&mut st.style, msg),
         Some("forget_rule") => {
             let rule = msg["rule"].as_str().unwrap_or("");
             st.gate.user.allow.retain(|r| r != rule);

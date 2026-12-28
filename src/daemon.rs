@@ -1,7 +1,7 @@
 //! Holds the latest state of each Onshape page and answers local clients.
 use crate::browser::{self, Pipe};
-use crate::copilot::Copilot;
 use crate::gate::Gate;
+use crate::terminal::Terminal;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
@@ -13,9 +13,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const ADAPTER: &str = include_str!("adapter.js");
-const HEADER: &str = include_str!("header.js");
 const TOOLS: &str = include_str!("page.js");
-const COPILOT: &str = include_str!("copilot.js");
+/// Everything drawn around Onshape, as one script. Each part checks that it is on an allowed page.
+const HEADER: &str = concat!("(() => {\n\"use strict\";\nif (window !== window.top || window.__osbHeader) return;\nconst allowed = __OSB_HOSTS__, host = location.hostname;\n",
+    "if (!allowed.some((h) => host === h || host.endsWith(\".\" + h))) return;\n",
+    include_str!("look.js"), include_str!("header.js"), include_str!("../vendor/xterm/xterm.js"), "\n;",
+    include_str!("../vendor/xterm/addon-fit.js"), "\n;", include_str!("terminal.js"), "})();");
+const TERMINAL_CSS: &str = include_str!("../vendor/xterm/xterm.css");
 const BINDING: &str = "__osbSend";
 const CONTROL: &str = "__osbControl";
 const INPUT: &str = "__osbInput";
@@ -32,10 +36,12 @@ pub struct State {
     /// Session id -> last report and when it arrived.
     pages: HashMap<String, (Value, u64)>,
     /// Session id -> script context of its header.
-    headers: HashMap<String, i64>,
+    pub headers: HashMap<String, i64>,
     pub revision: u64,
     sharing: bool,
     pub gate: Gate,
+    /// How the window looks.
+    pub style: Value,
     /// Changes made by agents since the bridge started, newest last.
     pub log: Vec<Value>,
     pub changes: u64,
@@ -109,7 +115,7 @@ pub fn update_headers(st: &State, pipe: &Pipe) {
         let info = json!({ "sharing": st.sharing, "read_at": st.read_at,
             "selected": report.map(|v| v["selection"]["total"].clone()),
             "detail": report.and_then(crate::context::headline).unwrap_or("Open a document to share it".into()),
-            "ask": st.pending.as_ref().map(|(_, _, ask)| ask), "rules": st.gate.describe(),
+            "ask": st.pending.as_ref().map(|(_, _, ask)| ask), "rules": st.gate.describe(), "style": st.style, "busy": st.active.is_some(),
             "log": st.log.iter().rev().take(50).collect::<Vec<_>>() });
         pipe.send(Some(session), "Runtime.evaluate",
             json!({ "contextId": context, "expression": format!("__osbHeader({info})") }));
@@ -164,7 +170,7 @@ pub fn start(url: Option<&str>) -> Result<(), String> {
     let (mut child, pipe, messages) =
         browser::launch(&profile, url).map_err(|e| format!("cannot start Chromium: {e}"))?;
     let pipe = Arc::new(pipe);
-    let state = Arc::new(Mutex::new(State { sharing: !off_marker()?.exists(), gate: Gate::load()?, ..State::default() }));
+    let state = Arc::new(Mutex::new(State { sharing: !off_marker()?.exists(), gate: Gate::load()?, style: crate::style::load(), ..State::default() }));
 
     let (s, p) = (state.clone(), pipe.clone());
     let turn = Arc::new(Mutex::new(()));
@@ -175,24 +181,25 @@ pub fn start(url: Option<&str>) -> Result<(), String> {
         }
     });
 
-    let runtime = socket.ancestors().nth(2).unwrap().to_path_buf();
-    let copilot = Copilot::new(pipe.clone(), runtime, profile.parent().unwrap().to_path_buf(), HEADER_WORLD);
+    let terminal = Terminal::new(pipe.clone(), profile.parent().unwrap().to_path_buf(), HEADER_WORLD);
+    let (s, p, pid) = (state.clone(), pipe.clone(), child.id());
+    std::thread::spawn(move || crate::style::watch(s, p, pid));
     let hosts_json = json!(hosts).to_string();
-    let scripts = [ADAPTER, HEADER, TOOLS, COPILOT].map(|s| s.replace("__OSB_HOSTS__", &hosts_json));
+    let scripts = [ADAPTER, HEADER, TOOLS].map(|s| s.replace("__OSB_HOSTS__", &hosts_json).replace("__OSB_TERMINAL_CSS__", &json!(TERMINAL_CSS).to_string()));
     pipe.send(None, "Target.setDiscoverTargets", json!({ "discover": true }));
     for msg in messages {
         if !pipe.resolve(&msg) {
-            copilot.browser_event(&msg);
-            handle(&msg, &state, &pipe, &scripts, &hosts, &copilot);
+            terminal.browser_event(&msg);
+            handle(&msg, &state, &pipe, &scripts, &hosts, &terminal);
         }
     }
-    copilot.shutdown();
+    terminal.shutdown();
     let _ = child.wait();
     let _ = fs::remove_file(&socket);
     Ok(())
 }
 
-fn handle(msg: &Value, state: &Mutex<State>, pipe: &Arc<Pipe>, scripts: &[String; 4], hosts: &[String], copilot: &Arc<Copilot>) {
+fn handle(msg: &Value, state: &Mutex<State>, pipe: &Arc<Pipe>, scripts: &[String; 3], hosts: &[String], terminal: &Arc<Terminal>) {
     let p = &msg["params"];
     let text = |v: &Value| v.as_str().unwrap_or("").to_string();
     match msg["method"].as_str() {
@@ -225,13 +232,11 @@ fn handle(msg: &Value, state: &Mutex<State>, pipe: &Arc<Pipe>, scripts: &[String
             pipe.send(s, "Runtime.addBinding", json!({ "name": BINDING }));
             pipe.send(s, "Runtime.addBinding", json!({ "name": CONTROL, "executionContextName": HEADER_WORLD }));
             pipe.send(s, "Runtime.addBinding", json!({ "name": INPUT }));
-            let [adapter, header, tools, copilot] = scripts;
+            let [adapter, header, tools] = scripts;
             pipe.send(s, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": tools, "runImmediately": true }));
             pipe.send(s, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": adapter, "runImmediately": true }));
-            for source in [header, copilot] {
-                pipe.send(s, "Page.addScriptToEvaluateOnNewDocument",
-                    json!({ "source": source, "worldName": HEADER_WORLD, "runImmediately": true }));
-            }
+            pipe.send(s, "Page.addScriptToEvaluateOnNewDocument",
+                json!({ "source": header, "worldName": HEADER_WORLD, "runImmediately": true }));
         }
         Some("Runtime.bindingCalled") if p["name"] == BINDING => {
             if let Ok(report) = serde_json::from_str::<Value>(p["payload"].as_str().unwrap_or("")) {
@@ -265,6 +270,10 @@ fn handle(msg: &Value, state: &Mutex<State>, pipe: &Arc<Pipe>, scripts: &[String
             }
         }
         Some("Runtime.bindingCalled") if p["name"] == CONTROL => {
+            let request = p["payload"].as_str().and_then(|s| s.strip_prefix("terminal ")).and_then(|s| serde_json::from_str::<Value>(s).ok());
+            if request.as_ref().is_some_and(|r| terminal.typed(r)) {
+                return;
+            }
             let mut st = state.lock().unwrap();
             match p["payload"].as_str() {
                 Some(json) if json.starts_with('{') => {
@@ -285,14 +294,14 @@ fn handle(msg: &Value, state: &Mutex<State>, pipe: &Arc<Pipe>, scripts: &[String
                         eprintln!("{e}");
                     }
                 }
-                Some(c) if c.starts_with("copilot ") => {
+                Some(_) if request.is_some() => {
                     let mut now = current(&st);
                     now["sharing"] = json!(st.sharing);
                     let context = p["executionContextId"].as_i64().unwrap_or(0);
-                    if copilot.control(&text(&msg["sessionId"]), context, &c["copilot ".len()..], &now) {
+                    if terminal.control(&text(&msg["sessionId"]), context, &request.unwrap(), &now) {
                         st.read_at = Some(now_ms());
+                        update_headers(&st, pipe);
                     }
-                    update_headers(&st, pipe);
                 }
                 _ => {}
             }
@@ -381,7 +390,7 @@ fn test_press_text(label: &str, state: &Mutex<State>, pipe: &Pipe) -> Value {
 
 /// Lets the end-to-end test press real keys and see the window. Only with the mock page.
 fn test_cdp(call: &str, state: &Mutex<State>, pipe: &Pipe) -> Value {
-    if !testing() {
+    if !testing() && std::env::var_os("ONSHAPE_BRIDGE_DEV").is_none() {
         return json!({ "error": "unknown command" });
     }
     let call: Value = serde_json::from_str(call).unwrap_or_default();
