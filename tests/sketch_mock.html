@@ -12,7 +12,7 @@ const app=document.querySelector('#app'),changed=subject(),listeners={},model_=n
 const list={_listName:'selectionList',items:[],eventObservable:subject(),toArray(){return this.items},reset(x){this.items=[...x];this.eventObservable.fire()}};
 const later=f=>setTimeout(()=>{f();changed.fire()},60);
 // ---- model ----
-const node=(id,name,type)=>({id,attributes:{name},getIsFeature:()=>true,getIsFolder:()=>false,getFeatureId:()=>id,getNodeId:()=>'N'+id,getFeatureType:()=>type,getIsSuppressed:()=>false,isHidden:()=>false,getRegenErrorMsg:()=>null,
+const node=(id,name,type)=>({id,attributes:{name},getIsFeature:()=>true,getIsFolder:()=>false,getFeatureId:()=>id,getNodeId:()=>'N'+id,getFeatureType:()=>type,getIsSuppressed:()=>false,isHidden:()=>false,getRegenErrorMsg:()=>null,getComputedDataMsg:()=>solve(model_.get(id)),
   get(k){return this.attributes[k]},getSelection:()=>({selectionId:'P'+id,getDeterministicId:()=>'P'+id})});
 let nodes=[node('ORIGIN','Origin','origin'),node('TOP','Top','defaultPlane'),node('FRONT','Front','defaultPlane')];
 const FACE={JF1:{bodyId:'JB',bodyMetaData:{name:'Part 1'},kind:'isPlanarFace',geometries:[{}],featureIds:[]},JC1:{bodyId:'JB',bodyMetaData:{name:'Part 1'},kind:'isCylinder',geometries:[{}],featureIds:[]}};
@@ -25,19 +25,25 @@ const partStudio={isAssembly:()=>false,isPartStudio:()=>true,numberOfDefaultFeat
   nodesChangedSubject:changed,isOperationInProgressSubject:subject(),computedDataProcessedSubject:subject(),regenErrors:{errors:[]}};
 // ---- sketch ----
 const copy=f=>({...f,entities:f.entities.map(e=>({...e,geometry:{...e.geometry}})),constraints:f.constraints.map(c=>({...c,parameters:c.parameters.map(param)}))});
+// What Onshape computes for a sketch: solved positions by ID, which differ from the feature once a dimension changes.
+const solve=f=>({entityStatus:Object.fromEntries(f.entities.flatMap(e=>[e.entityId,e.startPointId,e.endPointId].filter(Boolean)).map(i=>[i,f.constraints.some(c=>c.constraintType===4)?2:1])),dragDisplayData:{entityData:Object.fromEntries(f.entities.flatMap(e=>{const g=e.geometry,size=f.constraints.find(c=>c.constraintType===25&&c.parameters[0].value===e.entityId)?.parameters.at(-1).expression,at=t=>({points:[g.pntX+g.dirX*t,g.pntY+g.dirY*t]});
+  if(g.dirX!==undefined)return[[e.entityId,{}],[e.startPointId,at(e.startParam)],[e.endPointId,at(e.endParam)]];
+  if(g.radius)return[[e.entityId,{points:[g.xCenter,g.yCenter],radius:size?parseFloat(size)/2000:g.radius}],[e.centerId,{points:[g.xCenter,g.yCenter]}]];
+  return[[e.entityId,{points:[g.x,g.y]}]]}))}});
 const param=p=>({...p,getMessageName:()=>'bsedit.GBTMParameter',clone(){return param(this)}});
 const shape=(type,g)=>({getMessageName:()=>'bsedit.GBTCurveGeometry'+type,...g});
 const line=(id,a,b)=>{const l=Math.hypot(b[0]-a[0],b[1]-a[1]);return{entityId:id,startPointId:id+'.start',endPointId:id+'.end',startParam:0,endParam:l,isConstruction:false,geometry:shape('Line',{pntX:a[0],pntY:a[1],dirX:(b[0]-a[0])/l,dirY:(b[1]-a[1])/l})}};
 const con=(type,parameters=[])=>({entityId:'C'+seq++,constraintType:type,parameters:parameters.map(param)});
 const near=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])<5e-4;
 class Tool{ // each class keeps its next step in onMouseClicked, as Onshape's do
-  constructor(c){this.c=c;this.points=[];this.onMouseClicked=this.first}
+  constructor(c){this.c=c;this.points=[];this.onMouseClicked=this.first;const set=(...p)=>{this.points.push(p)};this.line={setEndPoint:set};this.circle={setPerimeterPoint:set}}
+  distanceIsTooShort(a,b){return near(a,b)}
   take(e){if(!Array.isArray(e.sketchPoint)||e.disableInferencing!==true)throw Error('bad call');return[...e.sketchPoint]}
   first(e){this.points=[this.take(e)];if(this.count===1)return this.commit();this.onMouseClicked=this.next}
   next(e){const p=this.take(e);if(this.reads_alt&&e.originalEvent.altKey)return;if(near(this.points.at(-1),p))return;this.points.push(p);if(this.points.length===this.count)this.commit()}
   commit(){const c=this.c,p=this.points,k=!!c.featureModel.get('isConstruction');later(()=>{for(const e of this.make(p,'e'+seq++)){e.isConstruction=k;c.msg.entities.push(e)}});this.onMouseClicked=this.first}
 }
-const round=(id,c,r,arc)=>({entityId:id,...(arc?{startPointId:id+'.start',endPointId:id+'.end',startParam:0,endParam:1}:{}),isConstruction:false,geometry:shape('Circle',{radius:r,xCenter:c[0],yCenter:c[1],xDir:1,yDir:0,clockwise:false})});
+const round=(id,c,r,arc)=>({entityId:id,centerId:id+'.center',...(arc?{startPointId:id+'.start',endPointId:id+'.end',startParam:0,endParam:1}:{}),isConstruction:false,geometry:shape('Circle',{radius:r,xCenter:c[0],yCenter:c[1],xDir:1,yDir:0,clockwise:false})});
 const TOOLS={
   LINESEGMENT:class extends Tool{count=2;make([a,b],id){return[line(id,a,b)]}},
   RECTANGLE_TWO_CORNERS:class extends Tool{count=2;reads_alt=true;make([a,b],id){return[line(id+'.bottom',a,[b[0],a[1]]),line(id+'.top',[a[0],b[1]],b),line(id+'.left',a,[a[0],b[1]]),line(id+'.right',[b[0],a[1]],b)]}},
@@ -55,8 +61,8 @@ const TOOLS={
 };
 class Sketch{
   constructor(id,msg,fresh){this.id=id;this.fresh=fresh;this.activeElementId='a1';this.viewer=viewer;this.msg=copy(msg);const self=this,a={isConstruction:0};
-    this.featureModel={get:k=>k==='featureMsg'?{entities:self.msg.entities.slice(),constraints:self.msg.constraints.slice()}:k==='featureId'?id:a[k],set:(k,v)=>{a[k]=v},getHasRegenError:()=>mock.unsolvable,
-      constraintGraph:{getEntityStatus:i=>self.has(i)?(self.msg.constraints.some(c=>c.constraintType===4)?3:1):0,isEntityFreeToMove(i){return this.getEntityStatus(i)!==3}}};
+    this.featureModel={get:k=>k==='featureMsg'?{entities:self.msg.entities.slice(),constraints:self.msg.constraints.slice()}:k==='featureId'?id:a[k],set:(k,v)=>{a[k]=v},getHasRegenError:()=>mock.unsolvable,getComputedDataMsg:()=>solve(self.msg),
+      };
     setTimeout(()=>{this.ready=true},100);app.innerHTML='<div class="feature-dialog-main"><span class="ns-dialog-title">Sketch</span></div>'}
   has(i){return this.msg.entities.some(e=>[e.entityId,e.startPointId,e.endPointId,e.entityId+'.center'].includes(i))}
   isSketchFeatureController(){return true}
@@ -65,8 +71,7 @@ class Sketch{
   start(name){this.tool=new TOOLS[name](this)}
   constrain(type){const ids=list.items.map(s=>s.selectionId);mock.log.push([type,ids]);if(mock.refuseConstraint)return;if(!ids.length)throw Error('nothing selected');later(()=>this.msg.constraints.push(con({FIX:16,COINCIDENT:1,HORIZONTAL:4}[type]??2,ids.map((v,i)=>({parameterId:i?'localSecond':'localFirst',value:v})))))}
   deleteSketchEntities(ids){later(()=>{this.msg.entities=this.msg.entities.filter(e=>!ids.includes(e.entityId));this.msg.constraints=this.msg.constraints.filter(c=>!ids.includes(c.entityId)&&!c.parameters.some(p=>ids.some(i=>String(p.value).startsWith(i))))})}
-  onConstraintParameterChanged(c,p){if(mock.refuseSize)return;later(()=>{const mine=this.msg.constraints.find(x=>x.entityId===c.entityId);mine.parameters=mine.parameters.map(x=>x.parameterId===p.parameterId?p:x);
-    const m=/^([\d.]+) mm$/.exec(p.expression),e=this.msg.entities.find(x=>x.entityId===mine.parameters[0].value);if(m&&e?.geometry.radius&&mine.constraintType===25)e.geometry.radius=m[1]/2000})}
+  onConstraintParameterChanged(c,p){if(mock.refuseSize)return;later(()=>{const mine=this.msg.constraints.find(x=>x.entityId===c.entityId);mine.parameters=mine.parameters.map(x=>x.parameterId===p.parameterId?p:x);})}
 }
 const features={getActiveFeatureController:()=>controller,
   commitOrCancelAnyPendingEditsAndCloseFeatureDialog(how){if(!controller)return;const c=controller;controller=null;app.innerHTML='';mock.closed=how;if(![0,1].includes(how))throw Error('bad code');

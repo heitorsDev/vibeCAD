@@ -395,10 +395,10 @@
     return {
       ...featureRow(n), sizes: "mm, in the sketch plane", plane: value(f.parameters.find((p) => p.parameterId === "sketchPlane") ?? {}, true),
       entities: f.entities.map((e) => ({ id: e.entityId, type: short(e.geometry ? e.geometry.getMessageName() : e.getMessageName()).replace(/^(Curve|)Geometry/, "").toLowerCase(),
-        construction: !!e.isConstruction, ...simple(e.geometry ?? e), ...(e.startParam !== undefined ? { from_mm: mm(e.startParam), to_mm: mm(e.endParam) } : {}) })),
+        construction: !!e.isConstruction, ...(solved(n, e) ?? { as_drawn: { ...simple(e.geometry ?? e), ...(e.startParam !== undefined ? { from_mm: mm(e.startParam), to_mm: mm(e.endParam) } : {}) }, position: unknown("Onshape has not solved this item") }) })),
       constraints: f.constraints.map((c) => ({ id: c.entityId, type: CONSTRAINTS[c.constraintType] ?? `code ${c.constraintType}`,
         ...Object.fromEntries((c.parameters ?? []).map((p) => [p.parameterId, value(p, true)])) })),
-      fully_defined: unknown("Onshape shows this only while the sketch is open: black lines are defined, blue are not"),
+      ...definedness(n),
     };
   };
 

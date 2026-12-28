@@ -49,6 +49,26 @@
   const entityIds = (f) => new Set(f.entities.flatMap((e) => [e.entityId, e.startPointId, e.endPointId, e.centerId, e.geometry?.xCenter !== undefined ? `${e.entityId}.center` : null].filter(Boolean)));
   const constraintValue = (c) => (c.parameters ?? []).find((p) => p.expression !== undefined && !/^(local|external)/.test(p.parameterId));
 
+  // A feature keeps the shape as it was first drawn. Where things are now is in Onshape's solution, by the same IDs.
+  const solution = (n) => attempt(() => n.getComputedDataMsg().dragDisplayData.entityData) ?? {};
+  const solvedPoint = (n, id) => { const p = solution(n)[id]?.points; return p?.length >= 2 ? [p[0], p[1]] : null; };
+  function solved(n, e) {
+    const all = { start: e.startPointId, end: e.endPointId, center: e.centerId }, out = {}, own = solution(n)[e.entityId];
+    for (const [k, id] of Object.entries(all)) { const p = id && solvedPoint(n, id); if (p) out[k] = p.map(mm); }
+    if (typeof own?.radius === "number") out.radius = mm(own.radius);
+    if (!e.startPointId && !e.centerId && own?.points?.length === 2) out.at = [...own.points].map(mm);
+    return Object.keys(out).length ? out : null;
+  }
+  /// Whether Onshape says that anything in the sketch can still move.
+  function definedness(n) {
+    const f = model().featureIdToFeature.get(n.get("featureId") ?? attempt(() => n.getFeatureId()));
+    const ids = (attempt(() => n.get("featureMsg").entities) ?? f?.entities ?? []).flatMap((e) => [e.entityId, e.startPointId, e.endPointId].filter(Boolean));
+    const code = attempt(() => n.getComputedDataMsg().entityStatus) ?? {}; // 1 can move, 2 cannot; other codes have not been seen
+    const free = ids.filter((i) => code[i] === 1);
+    if (free.length) return { fully_defined: false, free_to_move: free };
+    return { fully_defined: ids.length && ids.every((i) => code[i] === 2) ? true : unknown("Onshape has not reported a known state for every entity") };
+  }
+
   function sketchPlan(a) {
     need("Part Studio"); checkFree();
     const list = (k) => (a[k] === undefined ? [] : Array.isArray(a[k]) ? a[k] : bad(k, "must be a list"));
@@ -151,18 +171,26 @@
     return { fresh: fresh ?? [], result };
   }
 
+  // Onshape ignores a last point that is a few pixels from the one before, as if the hand had slipped.
+  // These are the steps it takes when the point is not ignored.
+  const FINISH = {
+    line: (t, p) => t.line.setEndPoint(...p), circle: (t, p) => t.circle.setPerimeterPoint(...p), arc: (t, p) => t.arc.setMidPoint(...p),
+    rectangle: (t, p) => { t.secondPoint = p; t.computeSecondCorner(); t.computeThirdCorner(); },
+  };
+
   async function draw(c, s) {
     const count = s.shape === "rectangle" ? 4 : 1, t = tool(c, TOOL[s.shape]);
     c.featureModel.set("isConstruction", s.construction ? 1 : 0);
     const { fresh } = await added(c, "entities", () => {
-      for (const p of s.points) {
+      for (const [i, p] of s.points.entries()) {
         if (typeof t.onMouseClicked !== "function") stop("BRIDGE_ERROR", `Onshape's ${s.shape} function has changed`);
+        if (i && i === s.points.length - 1 && t.distanceIsTooShort(m2(s.points[i - 1]), m2(p))) { FINISH[s.shape](t, m2(p)); t.commit(); return; }
         t.onMouseClicked({ sketchPoint: m2(p), disableInferencing: true, isPointerEvent: false, originalEvent: {} });
       }
     });
     c.clearSketchCreationController();
     c.featureModel.set("isConstruction", 0);
-    if (fresh.length !== count) stop("REGEN_ERROR", `Onshape did not draw ${s.shape} "${s.key}" (${fresh.length} of ${count} entities). It refuses shapes that are tiny at the current zoom.`);
+    if (fresh.length !== count) stop("REGEN_ERROR", `Onshape did not draw ${s.shape} "${s.key}" (${fresh.length} of ${count} entities). An arc that is tiny at the current zoom is refused.`);
     const ids = {}, e = fresh[0];
     if (s.shape === "rectangle") {
       const side = (k) => fresh.find((x) => x.entityId.endsWith(`.${k}`)) ?? stop("BRIDGE_ERROR", "The sides of the new rectangle could not be told apart");
@@ -176,18 +204,11 @@
     return { ids, entities: fresh.map((x) => x.entityId) };
   }
 
-  /// A point on an entity, in metres, so that Onshape knows which side of it is meant.
+  /// A point on an item, in metres, so that Onshape knows which side of it is meant.
   function on(c, id) {
-    for (const e of live(c).entities) {
-      const g = e.geometry ?? {}, base = e.entityId;
-      const along = (t) => [g.pntX + g.dirX * t, g.pntY + g.dirY * t], round = (t) => [g.xCenter + g.radius * (g.xDir * Math.cos(t) - g.yDir * Math.sin(t)), g.yCenter + g.radius * (g.yDir * Math.cos(t) + g.xDir * Math.sin(t))];
-      const at = g.pntX !== undefined && g.dirX !== undefined ? along : g.radius !== undefined ? round : null;
-      if (id === `${base}.center` || id === e.centerId) return [g.xCenter, g.yCenter];
-      if (id === e.startPointId && at) return at(e.startParam);
-      if (id === e.endPointId && at) return at(e.endParam);
-      if (id === base) return at ? at(((e.startParam ?? 0) + (e.endParam ?? 0)) / 2) : [g.x ?? g.pntX ?? 0, g.y ?? g.pntY ?? 0];
-    }
-    return [0, 0];
+    const n = c.featureModel, e = live(c).entities.find((x) => x.entityId === id), ends = [e?.startPointId, e?.endPointId].map((x) => x && solvedPoint(n, x));
+    if (ends[0] && ends[1]) return ends[0].map((x, k) => (x + ends[1][k]) / 2);
+    return solvedPoint(n, id) ?? [0, 0];
   }
   async function selected(c, id) {
     if (id === "origin") return selectionOf(planeId("Origin")) ?? stop("NOT_FOUND", "The origin could not be found");
@@ -234,23 +255,19 @@
   async function setValue(c, id, want) {
     const get = () => live(c).constraints.find((x) => x.entityId === id), k = get(), p = constraintValue(k ?? {})?.clone();
     if (!p) stop("BRIDGE_ERROR", `Dimension ${id} has no value to set`);
+    if (same(p.expression, want.text)) return;
     p.expression = want.text;
     c.onConstraintParameterChanged(k, p);
     if (!(await until(() => same(constraintValue(get())?.expression, want.text), 6000))) stop("REGEN_ERROR", `Onshape did not accept ${want.text} for dimension ${id}`);
   }
 
-  /// Onshape's own status of every entity. Codes other than "cannot move" are not told apart.
-  function definedness(c) {
-    const g = c.featureModel.constraintGraph, none = g.getEntityStatus("no such entity");
-    const ids = live(c).entities.flatMap((e) => [e.entityId, e.startPointId, e.endPointId].filter(Boolean));
-    if (!ids.length || ids.some((i) => g.getEntityStatus(i) === none)) return { fully_defined: unknown("Onshape has not reported the state of every entity") };
-    const free = ids.filter((i) => g.isEntityFreeToMove(i));
-    return free.length ? { fully_defined: false, free_to_move: free } : { fully_defined: true };
-  }
+  /// Every feature and sketch value, to tell whether a cancel has put everything back. Onshape does that a moment later.
+  const stored = () => JSON.stringify([...model().featureIdToFeature].map(([id, f]) => [id, (f.entities ?? []).map((e) => [e.entityId, e.startParam, e.endParam, e.geometry?.pntX, e.geometry?.pntY, e.geometry?.xCenter, e.geometry?.yCenter, e.geometry?.radius]),
+    (f.constraints ?? []).map((k) => [k.entityId, constraintValue(k)?.expression])]));
 
   edits.edit_sketch = async (a) => {
     const plan = sketchPlan(a), { old, steps, rules, sizes, sets, gone } = plan, names = {}, made = { entities: [], constraints: [], dimensions: [] };
-    const before = partNames().length;
+    const before = partNames().length, was = stored();
     let c, id, report;
     try {
       if (old) { selectionList().reset([]); command("OPEN_FEATURE_WITH_ID", old.id); }
@@ -273,14 +290,17 @@
       await settled(400);
       const error = attempt(() => c.featureModel.getHasRegenError()) ? attempt(() => c.featureModel.get("regenErrorMsg")) || "Onshape could not solve this sketch" : null;
       if (error) stop("REGEN_ERROR", error);
-      report = { names, ...made, ...definedness(c) };
+      report = { names, ...made, ...definedness(c.featureModel) };
       if (!(await closeSketch(a.preview ? "cancel" : "accept"))) stop("BRIDGE_ERROR", "The sketch did not close");
     } catch (e) {
-      const clean = await closeSketch("cancel").catch(() => false) && (old || !id || !model().featureIdToFeature.has(id));
-      if (e instanceof Stop) { e.message += clean ? " Nothing was changed." : " The sketch is still open. Ask the user to cancel it."; }
+      const clean = await closeSketch("cancel").catch(() => false) && await until(() => stored() === was, 8000);
+      if (e instanceof Stop) { e.message += clean ? " Nothing was changed." : " vibeCAD could not confirm that everything was put back. Read the model again."; }
       throw e;
     }
-    if (a.preview) return { applied: false, preview: report };
+    if (a.preview) {
+      if (!(await until(() => stored() === was, 8000))) stop("BRIDGE_ERROR", "The preview was cancelled, but vibeCAD could not confirm that everything was put back. Read the model again.");
+      return { applied: false, preview: report };
+    }
 
     // Read back what was stored, not what was asked for.
     const f = model().featureIdToFeature.get(id);
