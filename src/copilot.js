@@ -4,7 +4,7 @@
   if (window !== window.top || window.__osbCopilot || !window.__osbSlot) return;
 
   const TOP = 34, WIDTH = "min(340px, 50vw)";
-  const ask = (request) => window.__osbControl(JSON.stringify(request));
+  const ask = (request) => window.__osbControl("copilot " + JSON.stringify(request));
   const make = (tag, props = {}, ...children) => {
     const e = Object.assign(document.createElement(tag), props);
     e.append(...children);
@@ -257,7 +257,8 @@
     button:hover:enabled{background:#323742} :disabled{opacity:.5;cursor:default} .main{background:#2b5fa8;border-color:#2b5fa8}
     .main:hover:enabled{background:#356fc0} :focus-visible{outline:2px solid #7ab7ff;outline-offset:1px}` });
   const holder = make("div");
-  holder.style.cssText = "all:initial;color-scheme:dark;position:fixed;inset:0;z-index:2147483647;pointer-events:none";
+  // One below the header, whose approval card must never be covered.
+  holder.style.cssText = "all:initial;color-scheme:dark;position:fixed;inset:0;z-index:2147483646;pointer-events:none";
   const root = holder.attachShadow({ mode: "closed" });
   root.append(css, panel, box);
 

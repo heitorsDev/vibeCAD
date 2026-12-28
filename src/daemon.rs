@@ -252,11 +252,11 @@ fn handle(msg: &Value, state: &Mutex<State>, pipe: &Pipe, scripts: &[String; 3],
                         eprintln!("{e}");
                     }
                 }
-                Some(c) if c.starts_with('{') => {
+                Some(c) if c.starts_with("copilot ") => {
                     let mut now = current(&st);
                     now["sharing"] = json!(st.sharing);
                     let context = p["executionContextId"].as_i64().unwrap_or(0);
-                    if copilot.control(&text(&msg["sessionId"]), context, c, &now) {
+                    if copilot.control(&text(&msg["sessionId"]), context, &c["copilot ".len()..], &now) {
                         st.read_at = Some(now_ms());
                     }
                     update_headers(&st, pipe);

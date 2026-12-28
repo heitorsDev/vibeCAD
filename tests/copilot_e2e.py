@@ -172,7 +172,7 @@ try:
     time.sleep(0.3); assert read("box") is None and page("typeof __osbControl+typeof __osbCopilot") == "undefinedundefined"
     panel_input(); type_("ab"); page("document.execCommand('insertText',false,'EVIL')"); assert on(find(tag="textarea", label="Ask about your model"), "return this.value") == "ab"
     page("for(const e of document.documentElement.children)e.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))"); time.sleep(0.3)
-    assert len(calls()) == n and raw('{"do":"send","text":"x"}') == {"error": "unknown command"}; ok("page scripts and the socket cannot open, type or send")
+    assert len(calls()) == n and raw('copilot {"do":"send","text":"x"}') == {"error": "unknown command"}; ok("page scripts and the socket cannot open, type or send")
     for _ in "ab": key("Backspace", "Backspace", 8)
 
     # Bridge off, also between opening the box and sending
