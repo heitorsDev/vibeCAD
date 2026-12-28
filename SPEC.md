@@ -438,8 +438,9 @@ Works like Claude Code's permissions. The **daemon** enforces it, so the same ru
 | `plan` | Read only. Edits return a preview and change nothing |
 | `ask` (default) | Each edit asks, unless a rule allows it |
 | `accept-edits` | Reversible edits run directly; "always ask" operations still ask |
+| `yolo` | Nothing asks: not deleting, not "always ask" operations, not `ask` rules. Agents cannot ask you to pick either |
 
-There is no mode that skips every check.
+`yolo` is on only after you choose it in the Activity panel, and the top bar shows it the whole time. Deny rules, checks on values and geometry, the revision check, the change log and undo all still apply. In the built-in terminal, Claude Code started in this mode also stops asking about vibeCAD's tools, but still follows your settings for everything else, such as shell commands. No tool can turn it on.
 
 ### Rules
 
@@ -492,7 +493,7 @@ In the side panel, or in the client if it supports MCP prompts to the user (**Op
 | Always asks | Deleting, versions, merging, moving documents, exporting, updating linked references, learning a panel, enabling a learned tool |
 | Always refused | Sharing, permissions, account settings, releases, purchases, app sign-in or consent screens (you do those) |
 
-"Always asks" operations can be allowed once, never permanently.
+"Always asks" operations can be allowed once, never permanently, except by choosing `yolo`.
 
 ## 11. Working together
 

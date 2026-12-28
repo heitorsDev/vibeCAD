@@ -10,6 +10,8 @@ pub enum Mode {
     #[default]
     Ask,
     AcceptEdits,
+    /// Never asks, not even before deleting. Only deny rules still stop a change.
+    Yolo,
 }
 
 impl Mode {
@@ -18,6 +20,7 @@ impl Mode {
             "plan" => Mode::Plan,
             "ask" => Mode::Ask,
             "accept-edits" => Mode::AcceptEdits,
+            "yolo" => Mode::Yolo,
             _ => return None,
         })
     }
@@ -26,6 +29,7 @@ impl Mode {
             Mode::Plan => "plan",
             Mode::Ask => "ask",
             Mode::AcceptEdits => "accept-edits",
+            Mode::Yolo => "yolo",
         }
     }
 }
@@ -128,6 +132,9 @@ impl Gate {
         if self.mode == Mode::Plan {
             return Decision::Preview;
         }
+        if self.mode == Mode::Yolo {
+            return Decision::Allow;
+        }
         if r.always_ask || [&self.user, &self.session, project].iter().any(|s| hits(&s.ask, r).is_some()) {
             return Decision::Ask;
         }
@@ -204,7 +211,7 @@ pub fn parse(text: &str) -> Result<(Mode, Rules), String> {
     };
     let mode = match p.get("mode") {
         None => Mode::Ask,
-        Some(m) => m.as_str().and_then(Mode::parse).ok_or("permissions.mode must be plan, ask or accept-edits")?,
+        Some(m) => m.as_str().and_then(Mode::parse).ok_or("permissions.mode must be plan, ask, accept-edits or yolo")?,
     };
     Ok((mode, Rules { allow: list("allow")?, ask: list("ask")?, deny: list("deny")? }))
 }
@@ -255,10 +262,18 @@ mod tests {
     }
 
     #[test]
-    fn always_ask_survives_every_mode_and_rule() {
+    fn always_ask_survives_every_mode_and_rule_but_yolo() {
         let g = Gate { mode: Mode::AcceptEdits, user: Rules { allow: list(&["*"]), ..Rules::default() }, ..Gate::default() };
         assert_eq!(g.decide(&Request { always_ask: true, ..req("manage_tab", &["delete"]) }, &Rules::default()), Decision::Ask);
         assert_eq!(g.decide(&req("edit_feature", &["extrude.depth"]), &Rules::default()), Decision::Allow);
+    }
+
+    #[test]
+    fn yolo_never_asks_but_deny_still_holds() {
+        let g = Gate { mode: Mode::Yolo, user: Rules { ask: list(&["*"]), deny: list(&["*(document:Robot)"]), ..Rules::default() }, ..Gate::default() };
+        let delete = Request { always_ask: true, document: "Doc".into(), ..req("organize_features", &["delete"]) };
+        assert_eq!(g.decide(&delete, &Rules { ask: list(&["*"]), ..Rules::default() }), Decision::Allow);
+        assert!(matches!(g.decide(&Request { document: "Robot".into(), ..delete }, &Rules::default()), Decision::Deny(_)));
     }
 
     #[test]
@@ -284,7 +299,7 @@ mod tests {
 
     #[test]
     fn bad_rules_are_errors() {
-        assert!(parse("[permissions]\nmode = \"yolo\"").is_err());
+        assert!(parse("[permissions]\nmode = \"anything\"").is_err());
         assert!(parse("[permissions]\ndeny = \"x\"").is_err());
     }
 }

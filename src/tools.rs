@@ -135,6 +135,9 @@ pub fn run(call: &Value, state: &Mutex<State>, turn: &Mutex<()>, pipe: &Pipe) ->
         }
         return with_revision(out, state);
     }
+    if kind == "pick" && state.lock().unwrap().gate.mode == Mode::Yolo {
+        return fail("UNSUPPORTED", "The user turned questions off. Choose the best match yourself from query_geometry, and say what you chose.");
+    }
     if kind == "pick" {
         let client = client_name(&call);
         let message: String = call["args"]["message"].as_str().unwrap_or("Select geometry").chars().take(200).collect();

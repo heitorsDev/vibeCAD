@@ -60,6 +60,10 @@ impl Agent {
         } else if !plugin_installed() {
             c.args(["--mcp-config", &json!({ "mcpServers": { "onshape": { "command": bridge, "args": ["mcp"] } } }).to_string()]);
         }
+        // Only vibeCAD's own tools: the agent's other permissions stay as you set them.
+        if self.id == "claude" && crate::gate::Gate::load().is_ok_and(|g| g.mode == crate::gate::Mode::Yolo) {
+            c.arg("--allowedTools=mcp__plugin_vibecad_onshape,mcp__onshape");
+        }
         // Ends the options, so a prompt that starts with a dash stays a prompt.
         c.args(prompt.into_iter().flat_map(|p| ["--", p]));
         // A bridge started from inside a Claude Code session inherits variables that tie a new one
