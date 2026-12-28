@@ -113,9 +113,13 @@ fn is_onshape(url: &str, hosts: &[String]) -> bool {
 }
 
 pub fn request(cmd: &str) -> Result<Value, String> {
+    request_within(cmd, Duration::from_millis(1000))
+}
+
+pub fn request_within(cmd: &str, limit: Duration) -> Result<Value, String> {
     let not_running = |_| "Onshape Bridge is not running. Start it with: onshape-bridge start".to_string();
     let mut s = UnixStream::connect(socket_path()?).map_err(not_running)?;
-    let limit = Some(Duration::from_millis(1000));
+    let limit = Some(limit);
     s.set_read_timeout(limit).and(s.set_write_timeout(limit)).map_err(|e| e.to_string())?;
     writeln!(s, "{cmd}").map_err(|e| e.to_string())?;
     let mut line = String::new();
@@ -156,7 +160,9 @@ pub fn start(url: Option<&str>) -> Result<(), String> {
     let scripts = [ADAPTER, HEADER].map(|s| s.replace("__OSB_HOSTS__", &hosts_json));
     pipe.send(None, "Target.setDiscoverTargets", json!({ "discover": true }));
     for msg in messages {
-        handle(&msg, &state, &pipe, &scripts, &hosts);
+        if !pipe.resolve(&msg) {
+            handle(&msg, &state, &pipe, &scripts, &hosts);
+        }
     }
     let _ = child.wait();
     let _ = fs::remove_file(&socket);
@@ -284,13 +290,35 @@ fn current(st: &State) -> Value {
     out
 }
 
+/// Session of the page you used last.
+fn front_session(st: &State) -> Option<String> {
+    let live = st.pages.iter().filter(|(_, (v, _))| v["target"].is_object());
+    live.max_by_key(|(_, (v, _))| v["focused_at"].as_u64().unwrap_or(0)).map(|(s, _)| s.clone())
+}
+
+/// For developing the bridge: runs a script in the page. It skips the permission gate, so it only
+/// exists when the user starts the bridge with ONSHAPE_BRIDGE_DEV set.
+fn dev_eval(script: &str, state: &Mutex<State>, pipe: &Pipe) -> Value {
+    if std::env::var_os("ONSHAPE_BRIDGE_DEV").is_none() {
+        return json!({ "error": "unknown command" });
+    }
+    let script: String = serde_json::from_str(script).unwrap_or_default();
+    let Some(session) = front_session(&state.lock().unwrap()) else { return json!({ "error": "no page" }) };
+    match pipe.eval(&session, None, &script, Duration::from_secs(50)) {
+        Ok(v) => json!({ "value": v }),
+        Err(e) => json!({ "error": e }),
+    }
+}
+
 fn answer(client: UnixStream, state: &Mutex<State>, pipe: &Pipe) {
     let _ = client.set_read_timeout(Some(Duration::from_secs(1)));
     let mut line = String::new();
     if BufReader::new(&client).read_line(&mut line).is_err() {
         return;
     }
-    let reply = {
+    let reply = if let Some(script) = line.trim().strip_prefix("dev_eval ") {
+        dev_eval(script, state, pipe)
+    } else {
         let mut st = state.lock().unwrap();
         match line.trim() {
             "ping" => json!({ "ok": true }),

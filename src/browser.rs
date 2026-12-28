@@ -7,16 +7,60 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::{mpsc, Mutex};
+use std::time::Duration;
 
 pub struct Pipe {
     out: Mutex<File>,
     next_id: AtomicU64,
+    /// Calls waiting for the browser's answer.
+    waiting: Mutex<HashMap<u64, mpsc::Sender<Value>>>,
 }
 
 impl Pipe {
     pub fn send(&self, session: Option<&str>, method: &str, params: Value) {
+        self.write(self.next_id.fetch_add(1, Ordering::Relaxed), session, method, params);
+    }
+
+    /// Sends and waits for the answer. Never call this from the thread that reads messages.
+    pub fn call(&self, session: Option<&str>, method: &str, params: Value, limit: Duration) -> Result<Value, String> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = mpsc::channel();
+        self.waiting.lock().unwrap().insert(id, tx);
+        self.write(id, session, method, params);
+        let answer = rx.recv_timeout(limit);
+        self.waiting.lock().unwrap().remove(&id);
+        let answer = answer.map_err(|_| format!("{method}: no answer within {} s", limit.as_secs()))?;
+        match answer["error"]["message"].as_str() {
+            Some(e) => Err(format!("{method}: {e}")),
+            None => Ok(answer["result"].clone()),
+        }
+    }
+
+    /// Runs a script in the page, waits for its promise and returns its value.
+    pub fn eval(&self, session: &str, context: Option<i64>, expression: &str, limit: Duration) -> Result<Value, String> {
+        let mut params = json!({ "expression": expression, "awaitPromise": true, "returnByValue": true });
+        if let Some(c) = context {
+            params["contextId"] = json!(c);
+        }
+        let r = self.call(Some(session), "Runtime.evaluate", params, limit)?;
+        match r.get("exceptionDetails") {
+            Some(e) => Err(e["exception"]["description"].as_str().or(e["text"].as_str()).unwrap_or("script failed").to_string()),
+            None => Ok(r["result"]["value"].clone()),
+        }
+    }
+
+    /// Hands an answer to the call waiting for it. False if this is an event.
+    pub fn resolve(&self, msg: &Value) -> bool {
+        let Some(id) = msg["id"].as_u64() else { return false };
+        if let Some(tx) = self.waiting.lock().unwrap().remove(&id) {
+            let _ = tx.send(msg.clone());
+        }
+        true
+    }
+
+    fn write(&self, id: u64, session: Option<&str>, method: &str, params: Value) {
         let mut msg = json!({ "id": id, "method": method, "params": params });
         if let Some(s) = session {
             msg["sessionId"] = json!(s);
@@ -61,7 +105,30 @@ fn pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
     Ok((high(fds[0])?, high(fds[1])?))
 }
 
+/// Chromium's "Continue where you left off": it keeps its own sign-in session between runs.
+/// The bridge never sees that session.
+fn keep_session(profile: &Path) -> std::io::Result<()> {
+    let file = profile.join("Default/Preferences");
+    let mut prefs: Value = match std::fs::read(&file) {
+        // Unreadable preferences are Chromium's to repair, not ours to replace.
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(v @ Value::Object(_)) => v,
+            _ => return Ok(()),
+        },
+        Err(_) => json!({}),
+    };
+    if prefs["session"]["restore_on_startup"] == 1 {
+        return Ok(());
+    }
+    prefs["session"]["restore_on_startup"] = json!(1);
+    std::fs::create_dir_all(file.parent().unwrap())?;
+    let new = file.with_extension("bridge-new");
+    std::fs::write(&new, prefs.to_string())?;
+    std::fs::rename(new, file)
+}
+
 pub fn launch(profile: &Path, url: &str) -> std::io::Result<(Child, Pipe, Messages)> {
+    keep_session(profile)?;
     let (child_in, ours_out) = pipe()?;
     let (ours_in, child_out) = pipe()?;
     let (r, w) = (child_in.as_raw_fd(), child_out.as_raw_fd());
@@ -97,7 +164,7 @@ pub fn launch(profile: &Path, url: &str) -> std::io::Result<(Child, Pipe, Messag
     let child = cmd.spawn()?;
     Ok((
         child,
-        Pipe { out: Mutex::new(File::from(ours_out)), next_id: AtomicU64::new(1) },
+        Pipe { out: Mutex::new(File::from(ours_out)), next_id: AtomicU64::new(1), waiting: Mutex::default() },
         Messages(BufReader::new(File::from(ours_in))),
     ))
 }

@@ -24,6 +24,11 @@ fn main() -> ExitCode {
         ["share", "on"] => print(daemon::request("share_on")),
         ["share", "off"] => print(daemon::request("share_off")),
         ["test-press-switch"] => print(daemon::request("test_press_switch")),
+        ["dev-eval"] => {
+            let script = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
+            let line = format!("dev_eval {}", serde_json::json!(script));
+            print(daemon::request_within(&line, std::time::Duration::from_secs(55)))
+        }
         ["mcp"] => mcp::serve(),
         ["context"] => {
             // A prompt hook must never get in the way, so failures stay silent.
