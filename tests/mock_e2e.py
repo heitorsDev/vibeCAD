@@ -3,7 +3,7 @@
 import http.server, json, os, pathlib, subprocess, tempfile, threading, time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-BIN = ROOT / "target/release/onshape-bridge"
+BIN = ROOT / "target/release/vibecad"
 PAGE = """<!doctype html><title>mock doc | Part Studio 1</title>
 <nav class="navbar fixed-top"></nav><div class="element-measurement-area" style="height:20px"></div><script>
 const subject=()=>{const f=new Set();return{subscribe(g){f.add(g);return{unsubscribe:()=>f.delete(g)}},fire(v){f.forEach(g=>g(v))}}};
@@ -48,8 +48,8 @@ class H(http.server.BaseHTTPRequestHandler):
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); srv.daemon_threads = True
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 tmp = tempfile.TemporaryDirectory(prefix="osb-", ignore_cleanup_errors=True)
-env = {**os.environ, "ONSHAPE_BRIDGE_TEST_HOST": "127.0.0.1", "ONSHAPE_BRIDGE_HEADLESS": "1",
-       "ONSHAPE_BRIDGE_RUNTIME": tmp.name + "/run", "ONSHAPE_BRIDGE_PROFILE": tmp.name + "/profile", "ONSHAPE_BRIDGE_CONFIG": tmp.name + "/config"}
+env = {**os.environ, "VIBECAD_TEST_HOST": "127.0.0.1", "VIBECAD_HEADLESS": "1",
+       "VIBECAD_RUNTIME": tmp.name + "/run", "VIBECAD_PROFILE": tmp.name + "/profile", "VIBECAD_CONFIG": tmp.name + "/config"}
 os.mkdir(tmp.name + "/run")
 run = lambda *a, **k: subprocess.run([BIN, *a], env=env, capture_output=True, text=True, **k)
 state = lambda: json.loads(run("status").stdout or "{}")
@@ -63,7 +63,7 @@ def until(f, what, limit=15):
 def tell(c): commands[-1].append(c)
 def ok(name): print("ok  ", name)
 
-assert run("context").stdout == "" and run("context").returncode == 0; ok("hook is silent when the bridge is off")
+assert run("context").stdout == "" and run("context").returncode == 0; ok("hook is silent when vibeCAD is off")
 url = f"http://127.0.0.1:{srv.server_port}/documents/aaa/w/bbb/e/ccc"
 daemon = subprocess.Popen([BIN, "start", url], env=env)
 try:
@@ -89,7 +89,7 @@ try:
     r = json.loads(run("tool", "add_mate", "{}").stdout); assert r["error"]["code"] == "UNSUPPORTED" and "not been checked" in r["error"]["message"], r; ok("tools not checked in real Onshape are off")
     run("share", "off"); assert not state()["available"] and run("context").stdout == ""; run("share", "on"); ok("sharing off hides everything")
     until(lambda s: s.get("available"), "on again"); time.sleep(0.5)  # the switch acts on what it shows, so let it redraw
-    run("test-press", "30", "17"); until(lambda s: "turned the bridge off" in s.get("reason", ""), "switch turns it off"); assert run("context").stdout == ""; ok("header switch turns the bridge off")
+    run("test-press", "30", "17"); until(lambda s: "turned vibeCAD off" in s.get("reason", ""), "switch turns it off"); assert run("context").stdout == ""; ok("header switch turns vibeCAD off")
     assert os.path.exists(tmp.name + "/off"); ok("off is remembered")
     n = len(commands); tell("reload"); until(lambda s: len(commands) > n, "reloaded while off"); time.sleep(1.5)
     assert not state()["available"]; ok("stays off after a reload")
@@ -104,4 +104,4 @@ finally:
     run("stop")
     try: daemon.wait(10); ok("clean shutdown")
     except subprocess.TimeoutExpired: daemon.kill(); raise SystemExit("FAIL: did not stop")
-assert not os.path.exists(tmp.name + "/run/onshape-bridge/daemon.sock"); ok("socket removed")
+assert not os.path.exists(tmp.name + "/run/vibecad/daemon.sock"); ok("socket removed")

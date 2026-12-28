@@ -442,7 +442,7 @@
       for (const i of ids) if (attempt(() => selectionOf(i).matchesSelectionFilter(p.filter)) === false && metadata()[i]) bad(`${i} is not a kind of geometry it accepts`);
       return ids;
     }
-    return bad("cannot be set by the bridge yet");
+    return bad("cannot be set by vibeCAD yet");
   }
   /// "Top" and other named reference geometry, or a sketch, become the ID Onshape uses for them.
   const planeId = (x) => {
@@ -549,7 +549,7 @@
     if (o?.test && !(await until(() => o.test(findFeature(id)), 5000))) stop("BRIDGE_ERROR", "Onshape did not apply it");
     await settled();
     const undo = a.action === "rename" ? { action: "rename", feature: id, name: old } : o?.undo ? { action: o.undo, feature: id } : a.action === "roll_to_here" ? { action: "roll_to_end" } : null;
-    return { applied: true, ...read.get_model(), ...(undo ? { undo: { tool: "organize_features", args: undo } } : { undo_note: "The bridge cannot revert this. The user can press Ctrl+Z." }) };
+    return { applied: true, ...read.get_model(), ...(undo ? { undo: { tool: "organize_features", args: undo } } : { undo_note: "vibeCAD cannot revert this. The user can press Ctrl+Z." }) };
   };
 
   // ---- showing things ----
@@ -580,7 +580,7 @@
 
   // __OSB_MORE__
 
-  // ---- entry points used by the bridge ----
+  // ---- entry points used by vibeCAD ----
   const answer = async (f) => {
     try { return { ok: true, ...(await f()) }; } catch (e) {
       if (e instanceof Stop) return { ok: false, error: { code: e.code, message: e.message, ...(e.data ?? {}) } };

@@ -106,7 +106,7 @@ fn pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
 }
 
 /// Chromium's "Continue where you left off": it keeps its own sign-in session between runs.
-/// The bridge never sees that session.
+/// vibeCAD never sees that session.
 fn keep_session(profile: &Path) -> std::io::Result<()> {
     let file = profile.join("Default/Preferences");
     let mut prefs: Value = match std::fs::read(&file) {
@@ -129,7 +129,7 @@ fn keep_session(profile: &Path) -> std::io::Result<()> {
 
 /// Opens one more window in the browser that is already running, so all windows share one sign-in.
 pub fn open_window(profile: &Path, url: &str) -> std::io::Result<()> {
-    let program = std::env::var("ONSHAPE_BRIDGE_CHROMIUM").unwrap_or_else(|_| "chromium".into());
+    let program = std::env::var("VIBECAD_CHROMIUM").unwrap_or_else(|_| "chromium".into());
     let mut cmd = Command::new(program);
     cmd.arg(format!("--user-data-dir={}", profile.display())).arg(format!("--app={url}"));
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|_| ())
@@ -141,12 +141,12 @@ pub fn launch(profile: &Path, url: &str) -> std::io::Result<(Child, Pipe, Messag
     let (ours_in, child_out) = pipe()?;
     let (r, w) = (child_in.as_raw_fd(), child_out.as_raw_fd());
 
-    let program = std::env::var("ONSHAPE_BRIDGE_CHROMIUM").unwrap_or_else(|_| "chromium".into());
+    let program = std::env::var("VIBECAD_CHROMIUM").unwrap_or_else(|_| "chromium".into());
     let mut cmd = Command::new(program);
     cmd.arg(format!("--user-data-dir={}", profile.display()))
         .arg(format!("--app={url}"))
         .args([
-            "--class=onshape-bridge",
+            "--class=vibecad",
             "--remote-debugging-pipe",
             "--no-first-run",
             "--no-default-browser-check",
@@ -160,7 +160,7 @@ pub fn launch(profile: &Path, url: &str) -> std::io::Result<(Child, Pipe, Messag
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if std::env::var_os("ONSHAPE_BRIDGE_HEADLESS").is_some() {
+    if std::env::var_os("VIBECAD_HEADLESS").is_some() {
         cmd.arg("--headless=new");
     }
     unsafe {

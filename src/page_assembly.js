@@ -70,7 +70,7 @@
     const name = instanceName(n), key = `${own(n, "elementId")}-${own(n, "microversionId")}`;
     const found = Object.values(viewer().getModelViewManagers().modelViewManagers).filter(Boolean).map((m) => m.partStudios?.[key]).find((s) => s?.bodyComponent);
     const part = attempt(() => n.getPartId());
-    if (!found || !part) stop("UNAVAILABLE", `The geometry of ${name} is not loaded, or it is a subassembly or a configured part the bridge cannot read yet`);
+    if (!found || !part) stop("UNAVAILABLE", `The geometry of ${name} is not loaded, or it is a subassembly or a configured part vibeCAD cannot read yet`);
     scope = { studio: found, occurrence: n.getOccurrence(), part, name };
     try { return f(); } finally { scope = null; }
   }
@@ -149,7 +149,7 @@
     const o = INSTANCE[action] ?? stop("INVALID_PARAMETER", `action must be one of ${Object.keys(INSTANCE).join(", ")}`);
     const mate = mates().find((m) => m.id === item || m.name === item);
     if (mate) {
-      if (action !== "delete") stop("UNSUPPORTED", "Mates can only be deleted by the bridge for now");
+      if (action !== "delete") stop("UNSUPPORTED", "Mates can only be deleted by vibeCAD for now");
       return { ...where(), subjects: [action], always_ask: true, id: mate.id, name: mate.name, o, changes: [{ what: `delete mate ${mate.name}`, from: "", to: "" }] };
     }
     const n = findInstance(item);
@@ -162,9 +162,9 @@
     if (a.preview) stop("UNSUPPORTED", "This action has no preview");
     await act.organizeInstance(a.action, id, name);
     const done = a.action === "delete" ? () => !rowOf(id) : () => o.test(node(id));
-    if (!(await until(done, 5000))) stop("BRIDGE_ERROR", "Onshape did not apply it, or the bridge could not confirm it. Read the assembly again.");
+    if (!(await until(done, 5000))) stop("BRIDGE_ERROR", "Onshape did not apply it, or vibeCAD could not confirm it. Read the assembly again.");
     await settled();
     return { applied: true, ...(a.action === "delete" ? { deleted: name } : { instance: instance(id) }),
-      ...(n && o.undo ? { undo: { tool: "organize_instances", args: { action: o.undo, item: id } } } : { undo_note: "The bridge cannot revert this. The user can press Ctrl+Z." }) };
+      ...(n && o.undo ? { undo: { tool: "organize_instances", args: { action: o.undo, item: id } } } : { undo_note: "vibeCAD cannot revert this. The user can press Ctrl+Z." }) };
   };
 

@@ -143,7 +143,7 @@
     if (a.action === "duplicate") {
       const added = await until(() => { const n = tabs().filter((x) => !before.has(x.id)); return n.length ? n : null; }, 15000);
       if (added?.length !== 1) stop("BRIDGE_ERROR", "The copy did not appear as one new tab. Is a dialog open?");
-      return { applied: true, tab: added[0], undo_note: "The bridge cannot delete tabs. The user can, from the tab's menu." };
+      return { applied: true, tab: added[0], undo_note: "vibeCAD cannot delete tabs. The user can, from the tab's menu." };
     }
     if (!(await until(() => findTab(t.id).name === a.name, 5000))) stop("BRIDGE_ERROR", "Onshape did not store the new name");
     return { applied: true, tab: findTab(t.id), undo: { tool: "manage_tab", args: { action: "rename", tab: t.id, name: t.name } } };
@@ -153,6 +153,6 @@
   read.list_panels = () => {
     const all = [...document.querySelectorAll('[data-automation^="content-pane-toggle-Extension-"]')].filter(visible);
     return { panels: all.map((e) => ({ id: e.dataset.automation.split("-").at(-1), name: e.dataset.bsOriginalTitle || unknown("it has no name") })),
-      learned: [], note: "The bridge cannot operate sidebar apps yet." };
+      learned: [], note: "vibeCAD cannot operate sidebar apps yet." };
   };
 

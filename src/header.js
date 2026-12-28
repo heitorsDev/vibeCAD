@@ -71,12 +71,12 @@ function drawPanel() {
     make("h3", { textContent: "How edits run" }),
     make("div", { className: "row" }, ...Object.entries(MODES).map(([k, [name, why]]) => { const b = button(name, () => send({ do: "mode", mode: k }), r.mode === k ? "main" : ""); b.title = why; b.setAttribute("aria-pressed", String(r.mode === k)); return b; })),
     make("p", { className: "dim", textContent: MODES[r.mode]?.[1] || "" }),
-    ...(r.unconfirmed ? [make("p", { textContent: "The rules file was changed outside the bridge. Its permissions are off until you confirm them." }), button("Confirm the new rules", () => send({ do: "confirm_rules" }))] : []),
+    ...(r.unconfirmed ? [make("p", { textContent: "The rules file was changed outside vibeCAD. Its permissions are off until you confirm them." }), button("Confirm the new rules", () => send({ do: "confirm_rules" }))] : []),
     make("h3", { textContent: "Allowed without asking" }), allowed.length ? make("ul", {}, ...allowed.map(rule)) : make("p", { className: "dim", textContent: "Nothing yet" }),
     ...((r.deny || []).length ? [make("h3", { textContent: "Never allowed" }), make("ul", {}, ...r.deny.map((x) => make("li", { textContent: x })))] : []),
     make("h3", { textContent: "Changes by agents" }),
     (state.log || []).length ? make("ul", {}, ...state.log.map((e) => make("li", { className: e.undone ? "dim" : "" },
-      `${new Date(e.at).toLocaleTimeString()} ${e.client}: `, (e.changes || []).slice(0, 4).map((c) => `${c.what}${c.from || c.to ? ` ${c.from || ""} → ${c.to || ""}` : ""}`).join("; "), e.undone ? " (undone)" : ""))) : make("p", { className: "dim", textContent: "None since the bridge started" }));
+      `${new Date(e.at).toLocaleTimeString()} ${e.client}: `, (e.changes || []).slice(0, 4).map((c) => `${c.what}${c.from || c.to ? ` ${c.from || ""} → ${c.to || ""}` : ""}`).join("; "), e.undone ? " (undone)" : ""))) : make("p", { className: "dim", textContent: "None since vibeCAD started" }));
 }
 // The Style panel. A change shows at once and is saved a moment later.
 const STYLE = [

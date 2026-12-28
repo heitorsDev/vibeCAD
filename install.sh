@@ -4,13 +4,13 @@ set -euo pipefail
 cd "$(dirname "$0")"
 cargo install --quiet --path . --root "$HOME/.local" --force
 mkdir -p "$HOME/.local/share/applications"
-cat > "$HOME/.local/share/applications/onshape-bridge.desktop" <<D
+cat > "$HOME/.local/share/applications/vibecad.desktop" <<D
 [Desktop Entry]
 Type=Application
-Name=Onshape Bridge
+Name=vibeCAD
 Comment=Onshape with live context for coding agents
-Exec=$HOME/.local/bin/onshape-bridge start
+Exec=$HOME/.local/bin/vibecad start
 Categories=Graphics;Engineering;
 D
-claude plugin marketplace add "$PWD" 2>/dev/null || claude plugin marketplace update onshape-bridge
-claude plugin install onshape-bridge@onshape-bridge --scope user
+claude plugin marketplace add "$PWD" 2>/dev/null || claude plugin marketplace update vibecad
+claude plugin install vibecad@vibecad --scope user

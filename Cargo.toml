@@ -1,5 +1,5 @@
 [package]
-name = "onshape-bridge"
+name = "vibecad"
 version = "0.1.0"
 edition = "2021"
 description = "Live Onshape context for coding agents"

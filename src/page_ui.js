@@ -2,14 +2,14 @@
   // This breaks the project's first rule and is on its way out. Each act.* here is replaced by a call of
   // Onshape's own function once that has been tried live. When none is left, delete this file, uiEntry in
   // page.js, and input() with the __osbInput binding on the Rust side. Do not add to it.
-  // Real keyboard and mouse input, performed by the bridge. It only answers while a tool runs.
+  // Real keyboard and mouse input, performed by vibeCAD. It only answers while a tool runs.
   const pending = new Map();
   let inputs = 0;
   const input = (...steps) => new Promise((yes, no) => {
     const id = ++inputs;
     pending.set(id, { yes, no });
     window.__osbInput(JSON.stringify({ id, steps }));
-    setTimeout(() => { if (pending.delete(id)) no(new Stop("BRIDGE_ERROR", "The bridge did not perform the input")); }, 8000);
+    setTimeout(() => { if (pending.delete(id)) no(new Stop("BRIDGE_ERROR", "vibeCAD did not perform the input")); }, 8000);
   });
 
   const field = (id) => attempt(() => dialog().querySelector(`.os-parameter-list-item[data-parameter-id="${CSS.escape(id)}"]`));
@@ -73,7 +73,7 @@
         return;
       }
       const label = p.optionNames[p.options.indexOf(want)], box = e.querySelector("osx-select");
-      if (!box) stop("UNSUPPORTED", `${id} uses a control the bridge does not know yet`);
+      if (!box) stop("UNSUPPORTED", `${id} uses a control vibeCAD does not know yet`);
       if (box.innerText.trim() === label) return;
       await click(box, { what: id });
       const rows = await until(() => { const r = [...document.querySelectorAll("[role=option]")].filter((x) => visible(x) && x.innerText.trim() === label); return r.length ? r : null; }, 2000);
@@ -87,7 +87,7 @@
       if (shown.boolean(e) !== null && !(await until(() => shown.boolean(field(id)) === want, 2000))) stop("BRIDGE_ERROR", `${id} did not change`);
     } else if (kind === "quantity" || kind === "text") {
       const box = e.querySelector(kind === "quantity" ? "input.os-param-number" : "input:not([type=checkbox]), textarea");
-      if (!box) stop("UNSUPPORTED", `${id} uses a control the bridge does not know yet`);
+      if (!box) stop("UNSUPPORTED", `${id} uses a control vibeCAD does not know yet`);
       await click(box, { what: id });
       await press("a", 2);
       await input({ k: "text", text: want });
@@ -95,13 +95,13 @@
       await wait(60);
     } else if (kind === "geometry") {
       const list = e.querySelector(".os-param-query-list");
-      if (!list) stop("UNSUPPORTED", `${id} uses a control the bridge does not know yet`);
+      if (!list) stop("UNSUPPORTED", `${id} uses a control vibeCAD does not know yet`);
       if (!list.className.includes("os-param-query-list-focus")) await click(list.querySelector(".os-param-query-list-label") ?? list, { what: id });
       if (!(await until(() => field(id)?.querySelector(".os-param-query-list-focus"), 2000))) stop("BRIDGE_ERROR", `${id} could not be activated`);
       selectionList().reset(want.map(pickOf));
       const count = () => field(id)?.querySelectorAll(".os-param-selection-list-entry").length;
       if (!(await until(() => count() === want.length, 3000))) stop("INVALID_PARAMETER", `Onshape accepted ${count()} of the ${want.length} items for ${id}`, { accepts: filter(p.filter) });
-    } else stop("UNSUPPORTED", `${id} cannot be set by the bridge yet`);
+    } else stop("UNSUPPORTED", `${id} cannot be set by vibeCAD yet`);
   }
 
   /// Sets fields one by one, waits for Onshape's result, then accepts or cancels.
@@ -222,7 +222,7 @@
       stop("NOT_FOUND", `The insert dialog does not offer a part named "${part}"`, { parts: list });
     }
     await click(hit[0], { what: part });
-    if (!(await until(added, 8000))) { await close(); stop("BRIDGE_ERROR", "Nothing was inserted. It may need a configuration, which the bridge cannot choose yet."); }
+    if (!(await until(added, 8000))) { await close(); stop("BRIDGE_ERROR", "Nothing was inserted. It may need a configuration, which vibeCAD cannot choose yet."); }
     const ok = insertDialog()?.querySelector(".ns-dialog-button-ok");
     if (ok) await click(ok, { what: "Accept" });
     if (!(await until(() => !insertDialog(), 4000))) stop("BRIDGE_ERROR", "The part was inserted but the dialog stayed open. Ask the user to close it.");

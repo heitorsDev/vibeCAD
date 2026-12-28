@@ -10,10 +10,10 @@ mod tools;
 
 use std::process::ExitCode;
 
-const USAGE: &str = "onshape-bridge: live Onshape context for agents
+const USAGE: &str = "vibecad: live Onshape context for agents
 
-  start [URL]     open the Onshape window and run the bridge; again: one more window
-  stop            close the window and the bridge
+  start [URL]     open the Onshape window and run vibeCAD; again: one more window
+  stop            close the window and vibeCAD
   status          show the current state as JSON
   share on|off    same as the switch in the window: off stops all reading
   tool NAME JSON  run one tool, with the same permissions as an agent

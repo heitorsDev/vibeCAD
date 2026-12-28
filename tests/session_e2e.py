@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""A session cookie (no expiry) must survive restarting the bridge window, without extra windows."""
+"""A session cookie (no expiry) must survive restarting vibeCAD window, without extra windows."""
 import http.server, os, pathlib, subprocess, tempfile, threading, time
-BIN = pathlib.Path(__file__).resolve().parent.parent / "target/release/onshape-bridge"
+BIN = pathlib.Path(__file__).resolve().parent.parent / "target/release/vibecad"
 seen = []
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -15,8 +15,8 @@ srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); srv.daemon_threads =
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 with tempfile.TemporaryDirectory(prefix="osb-", ignore_cleanup_errors=True) as tmp:
     os.mkdir(tmp + "/run")
-    env = {**os.environ, "ONSHAPE_BRIDGE_TEST_HOST": "127.0.0.1", "ONSHAPE_BRIDGE_HEADLESS": "1",
-           "ONSHAPE_BRIDGE_RUNTIME": tmp + "/run", "ONSHAPE_BRIDGE_PROFILE": tmp + "/profile", "ONSHAPE_BRIDGE_CONFIG": tmp + "/config"}
+    env = {**os.environ, "VIBECAD_TEST_HOST": "127.0.0.1", "VIBECAD_HEADLESS": "1",
+           "VIBECAD_RUNTIME": tmp + "/run", "VIBECAD_PROFILE": tmp + "/profile", "VIBECAD_CONFIG": tmp + "/config"}
     for n in range(3):
         before = len(seen)
         p = subprocess.Popen([BIN, "start", f"http://127.0.0.1:{srv.server_port}/documents"], env=env)

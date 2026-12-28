@@ -62,7 +62,7 @@ pub struct Gate {
     pub mode: Mode,
     pub user: Rules,
     pub session: Rules,
-    /// The rules file changed outside the bridge, so its rules wait for you to confirm them.
+    /// The rules file changed outside vibeCAD, so its rules wait for you to confirm them.
     pub unconfirmed: bool,
 }
 
@@ -160,7 +160,7 @@ impl Gate {
 
     pub fn save(&self) -> Result<(), String> {
         if self.unconfirmed {
-            return Err("The rules file changed outside the bridge. Confirm it in the header first.".into());
+            return Err("The rules file changed outside vibeCAD. Confirm it in the header first.".into());
         }
         let list = |l: &[String]| toml::Value::Array(l.iter().map(|s| toml::Value::String(s.clone())).collect());
         let mut p = toml::Table::new();
@@ -210,11 +210,11 @@ pub fn parse(text: &str) -> Result<(Mode, Rules), String> {
 }
 
 pub fn config_dir() -> Result<PathBuf, String> {
-    if let Some(d) = std::env::var_os("ONSHAPE_BRIDGE_CONFIG") {
+    if let Some(d) = std::env::var_os("VIBECAD_CONFIG") {
         return Ok(d.into());
     }
     let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
-    Ok(PathBuf::from(home).join(".config/onshape-bridge"))
+    Ok(PathBuf::from(home).join(".config/vibecad"))
 }
 
 fn rules_file() -> Result<PathBuf, String> {

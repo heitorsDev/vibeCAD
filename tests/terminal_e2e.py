@@ -3,7 +3,7 @@
 import base64, http.server, json, os, pathlib, signal, socket, subprocess, sys, tempfile, threading, time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-BIN = ROOT / "target/release/onshape-bridge"
+BIN = ROOT / "target/release/vibecad"
 PAGE = """<!doctype html><title>mock doc | Part Studio 1</title><style>body{margin:0}
 .navbar{position:fixed;left:0;right:0;top:0;height:40px;background:#dde}.os-content-container{position:fixed;left:0;right:0;top:40px;bottom:0;background:#eef}</style>
 <nav class="navbar fixed-top"></nav><div class="os-content-container"><input id="field"><div id="canvas" tabindex="0" style="width:300px;height:200px;background:#cde"></div></div><script>
@@ -46,15 +46,15 @@ while data := os.read(0, 65536):
 """
 pathlib.Path(f"{T}/bin/fake").write_text(FAKE); os.chmod(f"{T}/bin/fake", 0o755)
 pathlib.Path(f"{T}/log").touch()
-env = {**os.environ, "ONSHAPE_BRIDGE_TEST_HOST": "127.0.0.1", "ONSHAPE_BRIDGE_HEADLESS": "1", "ONSHAPE_BRIDGE_RUNTIME": f"{T}/run", "ONSHAPE_BRIDGE_CONFIG": f"{T}/cfg",
-       "ONSHAPE_BRIDGE_PROFILE": f"{T}/data/profile", "ONSHAPE_BRIDGE_CLAUDE": f"{T}/bin/fake", "ONSHAPE_BRIDGE_CODEX": f"{T}/bin/fake", "CLAUDECODE": "1", "CLAUDE_CONFIG_DIR": f"{T}/claude"}
+env = {**os.environ, "VIBECAD_TEST_HOST": "127.0.0.1", "VIBECAD_HEADLESS": "1", "VIBECAD_RUNTIME": f"{T}/run", "VIBECAD_CONFIG": f"{T}/cfg",
+       "VIBECAD_PROFILE": f"{T}/data/profile", "VIBECAD_CLAUDE": f"{T}/bin/fake", "VIBECAD_CODEX": f"{T}/bin/fake", "CLAUDECODE": "1", "CLAUDE_CONFIG_DIR": f"{T}/claude"}
 env.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
 url = f"http://127.0.0.1:{srv.server_port}/documents/aaa/w/bbb/e/ccc"
 run = lambda *a: subprocess.run([BIN, *a], env=env, capture_output=True, text=True)
 def ok(name): print("ok  ", name)
 
 def raw(line):
-    s = socket.socket(socket.AF_UNIX); s.settimeout(15); s.connect(f"{T}/run/onshape-bridge/daemon.sock")
+    s = socket.socket(socket.AF_UNIX); s.settimeout(15); s.connect(f"{T}/run/vibecad/daemon.sock")
     s.sendall(line.encode() + b"\n"); return json.loads(s.makefile().readline())
 def cdp(method, **params):
     r = raw("test_cdp " + json.dumps({"method": method, "params": params}))
@@ -148,7 +148,7 @@ try:
     click("Agent"); until(lambda: shown(find("side")), "terminal opens")
     until(lambda: right(".os-content-container") == 460 and right(".navbar") == 460, "Onshape makes room"); ok("Onshape makes room for the terminal")
     click("Claude Code"); until(lambda: "FAKE" in screen(), "the program shows"); s = starts()[0]
-    assert s["tty"] and not s["leaked"] and s["cwd"].endswith("/data/workspace") and "--mcp-config" in s["args"], s; ok("a real terminal, in its own folder, with the bridge's tools")
+    assert s["tty"] and not s["leaked"] and s["cwd"].endswith("/data/workspace") and "--mcp-config" in s["args"], s; ok("a real terminal, in its own folder, with vibeCAD's tools")
     cols = [e["size"] for e in log() if "size" in e][-1][0]; assert 45 < cols < 75, cols; shot("terminal")
     page("seen.length=0"); time.sleep(0.3); type_("hello world"); enter(); key("c", "KeyC", 67, 2)
     until(lambda: got().endswith("hello world\r\x03"), "keys arrive"); assert "hello world" in screen()
@@ -177,17 +177,17 @@ try:
     # ---- the switch
     page("pick('F1')"); until(lambda: shown(find(tag="button", text="Ask")), "Ask"); click("Ask"); until(lambda: "1 planar face" in on(find("box"), "return this.innerText"), "box")
     run("share", "off") if False else mouse(24, 17); type_("quiet"); time.sleep(0.4); on(find(tag="textarea", label="Ask about this selection"), "this.focus()"); type_("quiet"); n = len(got()); enter()
-    until(lambda: got()[n:].endswith("\r"), "sent"); assert "F1" not in got()[n:], got()[n:]; mouse(24, 17); ok("with the bridge off, no context is sent")
+    until(lambda: got()[n:].endswith("\r"), "sent"); assert "F1" not in got()[n:], got()[n:]; mouse(24, 17); ok("with vibeCAD off, no context is sent")
 
     # ---- the end
     click("End"); until(lambda: not alive(pid) and find("welcome") and shown(find("welcome")), "End ends it"); ok("End ends the program")
     page("pick('F1')"); until(lambda: shown(find(tag="button", text="Ask")), "Ask"); click("Ask"); until(lambda: "1 planar face" in on(find("box"), "return this.innerText"), "box"); type_("start with this"); enter()
     until(lambda: len(starts()) == 2, "starts for a prompt"); a = starts()[1]["args"]; assert a[-2] == "--" and a[-1].startswith("start with this\n") and '"F1"' in a[-1], a; ok("a prompt starts the agent if none runs")
     until(lambda: "FAKE" in screen(), "shows"); on(find(tag="textarea", cls="xterm-helper-textarea"), "this.focus()"); type_("q"); until(lambda: "ended" in (on(find("welcome"), "return this.innerText") or ""), "exit is explained"); ok("a program that fails says so")
-    click("Codex"); until(lambda: len(starts()) == 3, "codex"); assert any("mcp_servers.onshape.command" in x for x in starts()[2]["args"]); pid = starts()[2]["pid"]; ok("Codex gets the bridge's tools")
+    click("Codex"); until(lambda: len(starts()) == 3, "codex"); assert any("mcp_servers.onshape.command" in x for x in starts()[2]["args"]); pid = starts()[2]["pid"]; ok("Codex gets vibeCAD's tools")
     until(lambda: "FAKE" in screen(), "shows"); run("stop"); daemon.wait(15); assert not alive(pid); ok("closing the window ends the program")
     daemon = start(); until(lambda: shown(find("side")), "stays open"); ok("the open terminal panel is remembered")
-    click("Claude Code"); until(lambda: len(starts()) == 4, "starts"); daemon.kill(); daemon.wait(); until(lambda: not alive(starts()[3]["pid"]), "dies with the bridge"); ok("a killed bridge leaves no program behind")
+    click("Claude Code"); until(lambda: len(starts()) == 4, "starts"); daemon.kill(); daemon.wait(); until(lambda: not alive(starts()[3]["pid"]), "dies with vibeCAD"); ok("a killed bridge leaves no program behind")
 finally:
     run("stop"); daemon.poll() is None and daemon.kill()
     subprocess.run(["pkill", "-f", f"user-data-dir={T}/data/profile"])
