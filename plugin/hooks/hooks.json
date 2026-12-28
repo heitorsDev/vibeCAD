@@ -1,0 +1,7 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "onshape-bridge context 2>/dev/null || true", "timeout": 3 }] }
+    ]
+  }
+}

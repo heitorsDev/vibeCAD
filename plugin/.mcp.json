@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "onshape": { "command": "onshape-bridge", "args": ["mcp"] }
+  }
+}

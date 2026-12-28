@@ -1,0 +1,5 @@
+{
+  "name": "onshape-bridge",
+  "owner": { "name": "onshape-bridge" },
+  "plugins": [{ "name": "onshape-bridge", "source": "./plugin", "description": "Live Onshape context for Claude Code" }]
+}
