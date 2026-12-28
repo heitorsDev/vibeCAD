@@ -90,6 +90,18 @@ try:
         js("mock.deaf=true"); r = edit("organize_features", action="rename", feature="Extrude 1", name="Late"); js("mock.deaf=false")
         assert code(r) == "BRIDGE_ERROR" and r["error"]["applied"].startswith("unknown"), r; ok("a failure says that nothing changed, but only when that is certain")
 
+        # ---- several edits at once, all with the same revision ----
+        for quiet in (False, True):
+            js(f"mock.quiet={json.dumps(quiet)}")  # quiet: Onshape announces no change at all
+            rev, out = run("status")["revision"], []
+            calls = [("edit_feature", dict(feature="Extrude 1", parameters={"depth": "31 mm"})), ("edit_feature", dict(feature="Extrude 1", parameters={"note": "x"})), ("add_feature", dict(type="extrude"))]
+            many = [threading.Thread(target=lambda c=c: out.append(raw_tool(c[0], **c[1], revision=rev))) for c in calls]
+            [x.start() for x in many]; press("Allow once"); [x.join(60) for x in many]
+            done = [r for r in out if r["ok"]]; refused = [r for r in out if code(r) == "STALE_STATE"]
+            assert len(done) == 1 and len(refused) == 2 and all(r["error"]["applied"] is False for r in refused) and done[0]["revision"] > rev, out
+            u = edit("undo_change", change_id=done[0]["change_id"]); assert u["ok"], u
+        js("mock.quiet=false"); assert now() == "25 mm" and now("note") == "" and len(names()) == 2; ok("of several edits with one revision, only the first runs, even if Onshape announces no change")
+
     assert js("mock.keys.length") == 0 and js("mock.pressed") == 0, "a feature edit sent input"; ok("no feature edit sent a click or a key")
     assert not moved, moved; ok("the revision in each reply is the current one")
 finally:

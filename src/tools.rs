@@ -272,11 +272,19 @@ fn edit(call: &Value, name: &str, session: &str, state: &Mutex<State>, pipe: &Pi
         return fail("STALE_STATE", "The model changed while waiting. Nothing was edited. Read again, then ask again.");
     }
     let started = now_ms();
+    let before = state.lock().unwrap().revision;
     let mut out = active(state, session, pipe, || in_page("apply", EDIT_LIMIT));
     out["took_ms"] = json!(now_ms() - started);
     // The page says whether anything was changed. No answer from the page means nobody knows.
     if out["ok"] != true && out["error"]["applied"].is_null() {
         out["error"]["applied"] = json!("unknown: read the model again before doing anything else");
+    }
+    // Calls that wait for their turn with the old revision must fail, even if Onshape announced no change.
+    if !file_tool && out["applied"] != false && out["error"]["applied"] != false {
+        let mut st = state.lock().unwrap();
+        if st.revision == before {
+            st.revision += 1;
+        }
     }
     if !note.is_empty() {
         out["user_note"] = json!(note);
