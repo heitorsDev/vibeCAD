@@ -1,5 +1,5 @@
 {
   "mcpServers": {
-    "onshape": { "command": "onshape-bridge", "args": ["mcp"] }
+    "onshape": { "command": "vibecad", "args": ["mcp"] }
   }
 }

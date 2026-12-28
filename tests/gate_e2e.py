@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """End-to-end test of approvals: real Chromium, real clicks on the approval card, fake tools in the page."""
 import http.server, json, os, pathlib, subprocess, tempfile, threading, time
-BIN = pathlib.Path(__file__).resolve().parent.parent / "target/release/onshape-bridge"
+BIN = pathlib.Path(__file__).resolve().parent.parent / "target/release/vibecad"
 PAGE = """<!doctype html><title>Doc A | Part Studio 1</title><nav class="navbar fixed-top"></nav><body style="height:900px"><script>
 const subject=()=>{const f=new Set();return{subscribe(g){f.add(g);return{unsubscribe:()=>f.delete(g)}},fire(v){f.forEach(g=>g(v))}}};
 const list={_listName:'selectionList',items:[],eventObservable:subject(),toArray(){return this.items}};
@@ -24,8 +24,8 @@ srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); srv.daemon_threads =
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 tmp = tempfile.TemporaryDirectory(prefix="osb-", ignore_cleanup_errors=True); T = tmp.name
 os.mkdir(T + "/run"); os.mkdir(T + "/project")
-env = {**os.environ, "ONSHAPE_BRIDGE_TEST_HOST": "127.0.0.1", "ONSHAPE_BRIDGE_HEADLESS": "1", "ONSHAPE_BRIDGE_RUNTIME": T + "/run",
-       "ONSHAPE_BRIDGE_PROFILE": T + "/profile", "ONSHAPE_BRIDGE_CONFIG": T + "/config"}
+env = {**os.environ, "VIBECAD_TEST_HOST": "127.0.0.1", "VIBECAD_HEADLESS": "1", "VIBECAD_RUNTIME": T + "/run",
+       "VIBECAD_PROFILE": T + "/profile", "VIBECAD_CONFIG": T + "/config"}
 def run(*a, cwd=T): return json.loads(subprocess.run([BIN, *a], env=env, capture_output=True, text=True, cwd=cwd).stdout or "{}")
 def ok(name): print("ok  ", name)
 rev = lambda: run("status")["revision"]

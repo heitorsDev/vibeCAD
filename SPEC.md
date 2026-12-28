@@ -1,4 +1,4 @@
-# Onshape Bridge: specification
+# vibeCAD: specification
 
 Draft 2, 2026-12-28. Based on hands-on tests in the `throwaway` document (Onshape client 1.225, FeatureScript 3149).
 
@@ -6,7 +6,7 @@ Draft 2, 2026-12-28. Based on hands-on tests in the `throwaway` document (Onshap
 
 Let an agent (Claude Code, Claude Desktop, Codex) work in Onshape alongside a person. It reads the live CAD state as structured data and edits through named operations. Screenshots are only for judging appearance.
 
-**First rule: context, not buttons.** The bridge does not operate Onshape as a person would in a browser. No tool clicks, types, opens menus or fills in dialogs. It reads Onshape's own data, and it changes the model by calling the page's own functions with structured values, so Onshape still checks them, rebuilds, and records them for undo.
+**First rule: context, not buttons.** vibeCAD does not operate Onshape as a person would in a browser. No tool clicks, types, opens menus or fills in dialogs. It reads Onshape's own data, and it changes the model by calling the page's own functions with structured values, so Onshape still checks them, rebuilds, and records them for undo.
 
 **Second rule: the agent never guesses.** Anything it needs is served as context, returned by a tool, or reported as unavailable with a reason.
 
@@ -33,7 +33,7 @@ You ──► Chromium app window (dedicated profile) ── Onshape
    Claude Code / Claude Desktop / Codex / agent spawned from the panel
 ```
 
-- **Window:** the installed Chromium in `--app` mode, launched by the daemon with `--remote-debugging-pipe` and its own profile. You sign in yourself; the bridge never handles passwords.
+- **Window:** the installed Chromium in `--app` mode, launched by the daemon with `--remote-debugging-pipe` and its own profile. You sign in yourself; vibeCAD never handles passwords.
 - **Page adapter:** a small injected script. It is the only code that knows Onshape's internals.
 - **Daemon:** owns state, edits, verification and the change log. All agents share it, and edits run one at a time.
 - **Header (built):** a bar above Onshape with the on/off switch, what agents can see, when an agent last read it, Documents and Reload. Off stops all reading and is remembered between runs. It runs isolated from Onshape's scripts, and only real clicks count. If a network change leaves a white page, it reloads automatically, up to 5 times in 2 minutes.
@@ -46,21 +46,21 @@ You ──► Chromium app window (dedicated profile) ── Onshape
 
 `src/terminal.rs` runs the program in a pseudo-terminal, and `src/terminal.js` shows it with xterm.js (`vendor/xterm`, MIT). It is the ordinary program, with your settings, sign-in, tools and permission prompts.
 
-- **Tools:** Claude Code gets the bridge through the plugin, or through `--mcp-config` if the plugin is missing. Codex gets it through `-c mcp_servers.onshape…`. Onshape edits still go through the bridge's own approval.
-- **Folder:** `workspace` in the bridge's data folder, or `folder` in `style.json`.
+- **Tools:** Claude Code gets vibeCAD through the plugin, or through `--mcp-config` if the plugin is missing. Codex gets it through `-c mcp_servers.onshape…`. Onshape edits still go through vibeCAD's own approval.
+- **Folder:** `workspace` in vibeCAD's data folder, or `folder` in `style.json`.
 - **In place:** `Ctrl+I`, or "Ask" in the header when something is selected, opens a small box near the pointer. The selection is captured when the box opens. The prompt and that capture are pasted into the terminal and sent. If no agent runs, one starts with the prompt.
 - **Never answers for you:** if the terminal shows a menu or a question, the box refuses to send, because Enter would choose an answer. This is recognised from the text on screen, so an unknown kind of question could be missed.
 - **Who can type:** only trusted keys and clicks in the header's isolated world. There is no socket command, MCP tool or page function for it. The page sees none of the keys. Control characters are removed from document names before they are pasted.
-- **Lifetime:** survives reloads, tab changes and Hide. Ends with End, or with the bridge.
+- **Lifetime:** survives reloads, tab changes and Hide. Ends with End, or with vibeCAD.
 - **Open:** an agent edit uses real input in the page. If you type in the terminal during an edit, keys can land in Onshape's dialog.
 
 ### Style
 
-`src/style.rs` keeps the settings in `~/.config/onshape-bridge/style.json`, and `src/look.js` applies them. The Style panel changes them: presets, colours, tint, blur, corners, gap, terminal size, and whether Onshape matches.
+`src/style.rs` keeps the settings in `~/.config/vibecad/style.json`, and `src/look.js` applies them. The Style panel changes them: presets, colours, tint, blur, corners, gap, terminal size, and whether Onshape matches.
 
 - **Glass:** Chromium always paints a solid window on Wayland, so real see-through is not possible. The wallpaper is drawn blurred behind the page, in the same place. It is found for Omarchy, or set with `wallpaper` in `style.json`. The window's place comes from Hyprland; elsewhere the picture fills the window. Other windows behind it do not show.
 - **Onshape's colours:** its dark theme is a list of named colours. Greys follow the background and text, blues become the accent, and red, green, yellow and the drawing's own colours stay.
-- **Focus:** the bridge never raises its window. An approval shows a desktop notification.
+- **Focus:** vibeCAD never raises its window. An approval shows a desktop notification.
 
 ### Access rules
 
@@ -111,16 +111,16 @@ Folder → Document → Workspace (editable) or Version (read-only)
 
 ### Rules the user writes
 
-Plain CLAUDE.md files in `~/.config/onshape-bridge/context/`, for things Onshape cannot show: reasons, conventions, limits.
+Plain CLAUDE.md files in `~/.config/vibecad/context/`, for things Onshape cannot show: reasons, conventions, limits.
 
 | Level | File | Status |
 |---|---|---|
-| Global | `CLAUDE.md`. Made at first start, then yours: the bridge never overwrites it | Built |
+| Global | `CLAUDE.md`. Made at first start, then yours: vibeCAD never overwrites it | Built |
 | Onshape folder | `folders/<id>/CLAUDE.md`. Subfolders inherit | Format and inheritance built, not active. **Open:** how to tell which folder a document is in |
 | Document | `documents/<id>/CLAUDE.md`. Made only when you ask | Built |
 
 - All levels apply together, the closest wins, and live data beats all of them. Files are found by ID, so renaming loses nothing. The first line keeps the readable name.
-- The line `@app.md` is replaced by facts about the app from `app.md`, which the bridge keeps current.
+- The line `@app.md` is replaced by facts about the app from `app.md`, which vibeCAD keeps current.
 - An agent gets the files in full once per session, and again after switching document, changing a file or shortening the conversation. Otherwise it gets one line naming them. This works through `get_context` for every client, and through the prompt hook in Claude Code.
 - A file holds at most 6,000 characters, and 8,000 are given in all. If they do not fit, the widest level is cut first and the agent is told.
 - `get_rules` reads them. `write_rules` always shows you the difference first and can never be allowed permanently.
@@ -168,7 +168,7 @@ Traps found in testing:
 
 IDs such as `JHO` survived a depth change but **disappeared after a fillet**, and returned on undo. An ID alone is not a safe reference.
 
-The bridge returns a reference holding the ID plus a description: part, source feature, geometry type, size, position and direction. Before use:
+vibeCAD returns a reference holding the ID plus a description: part, source feature, geometry type, size, position and direction. Before use:
 
 1. If the ID exists and still matches the description, use it.
 2. Otherwise search by description.
@@ -230,7 +230,7 @@ The bridge returns a reference holding the ID plus a description: part, source f
 | `highlight` | Selects geometry on screen so you can see what the agent means |
 | `ask_user_to_pick` | Waits for your selection and returns references |
 
-Edits accept `preview: true`: the bridge fills in the dialog, reports the result, then cancels.
+Edits accept `preview: true`: vibeCAD fills in the dialog, reports the result, then cancels.
 
 ## 8. How an edit runs
 
@@ -360,7 +360,7 @@ House rules for the skill (confirmed): one Part Studio per group of related part
 
 Sidebar apps, such as the FRCDesign inserter, each have their own interface, and Onshape holds no definition of them. The agent therefore **learns a panel once** and turns it into tools.
 
-Learning and use both happen **through the browser**, in the panel you already have open and signed in. The bridge reads the panel's page and uses real clicks and typing. It does not call the app's servers or API directly.
+Learning and use both happen **through the browser**, in the panel you already have open and signed in. vibeCAD reads the panel's page and uses real clicks and typing. It does not call the app's servers or API directly.
 
 Status: **Open.** `list_panels` can name the three apps in the sidebar (Built, off), but no panel has been opened or tested. Nothing more is built until reaching one is proven.
 
@@ -373,7 +373,7 @@ Status: **Open.** `list_panels` can name the three apps in the sidebar (Built, o
 **2. Panel pack**
 
 ```
-~/.config/onshape-bridge/panels/frcdesign/
+~/.config/vibecad/panels/frcdesign/
   panel.toml     app identity, address, version fingerprint
   context.md     what the app does, its terms and its limits
   tools.toml     tool names, inputs, allowed values, steps, expected result
@@ -393,7 +393,7 @@ changes_document = true
 
 - `from:` inputs must come from a value the panel actually offered, so part names and sizes are never invented.
 - Steps use a small fixed set of actions: find, click, type, choose, read, wait. **Packs contain no free-form code**, which keeps them reviewable and confined to one panel.
-- If an app needs more than that, the agent reports it, and the action is added to the bridge itself.
+- If an app needs more than that, the agent reports it, and the action is added to vibeCAD itself.
 
 **3. Use**
 - You review the pack and enable it. Its tools then appear as `panel:frcdesign.insert`, and permission rules apply to them like any other tool.
@@ -409,13 +409,13 @@ changes_document = true
 - The agent never signs in, accepts consent screens or reads the app's stored data.
 - Each app has its own terms of use.
 
-**To prove first:** the bridge can read and operate a panel hosted on another site. This should be possible through the debugging pipe, but it is the main technical risk here.
+**To prove first:** vibeCAD can read and operate a panel hosted on another site. This should be possible through the debugging pipe, but it is the main technical risk here.
 
 The same method can cover unusual Onshape dialogs, such as the Frame profile picker.
 
 ### 9.8 Not in v1
 
-Drawing editing, simulation, generative design, CAM, rendering, releases, sharing and permissions. The bridge reports these as `UNSUPPORTED`.
+Drawing editing, simulation, generative design, CAM, rendering, releases, sharing and permissions. vibeCAD reports these as `UNSUPPORTED`.
 
 ## 10. Permission gate
 

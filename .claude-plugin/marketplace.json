@@ -1,5 +1,5 @@
 {
-  "name": "onshape-bridge",
-  "owner": { "name": "onshape-bridge" },
-  "plugins": [{ "name": "onshape-bridge", "source": "./plugin", "description": "Live Onshape context for Claude Code" }]
+  "name": "vibecad",
+  "owner": { "name": "vibecad" },
+  "plugins": [{ "name": "vibecad", "source": "./plugin", "description": "Live Onshape context for Claude Code" }]
 }

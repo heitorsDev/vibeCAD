@@ -28,8 +28,8 @@ pub struct Agent {
 }
 
 pub static AGENTS: [Agent; 2] = [
-    Agent { id: "claude", name: "Claude Code", program_var: "ONSHAPE_BRIDGE_CLAUDE" },
-    Agent { id: "codex", name: "Codex", program_var: "ONSHAPE_BRIDGE_CODEX" },
+    Agent { id: "claude", name: "Claude Code", program_var: "VIBECAD_CLAUDE" },
+    Agent { id: "codex", name: "Codex", program_var: "VIBECAD_CODEX" },
 ];
 
 impl Agent {
@@ -48,7 +48,7 @@ impl Agent {
             .find(runnable)
     }
 
-    /// The ordinary program with your own settings. Only the bridge's tools are added, if missing.
+    /// The ordinary program with your own settings. Only vibeCAD's tools are added, if missing.
     fn command(&self, program: PathBuf, prompt: Option<&str>) -> Result<Command, String> {
         let bridge = std::env::current_exe().map_err(|e| e.to_string())?;
         // After an update the running file is gone; its replacement has the same path.
@@ -82,7 +82,7 @@ fn home() -> PathBuf {
 /// The Claude Code plugin already brings the tools and the hook.
 fn plugin_installed() -> bool {
     let dir = std::env::var_os("CLAUDE_CONFIG_DIR").map_or_else(|| home().join(".claude"), PathBuf::from);
-    fs::read_to_string(dir.join("plugins/installed_plugins.json")).is_ok_and(|t| t.contains("\"onshape-bridge@"))
+    fs::read_to_string(dir.join("plugins/installed_plugins.json")).is_ok_and(|t| t.contains("\"vibecad@"))
 }
 
 /// A selection captured when the inline box opened. The page only holds its number.
@@ -333,7 +333,7 @@ impl Terminal {
                 let on = now["available"] == true;
                 let label = match (on, now["sharing"] == true) {
                     (true, _) => selection_label(now),
-                    (_, false) => "The bridge is off, so no Onshape context will be sent".into(),
+                    (_, false) => "vibeCAD is off, so no Onshape context will be sent".into(),
                     _ => "Onshape cannot be read, so no context will be sent".into(),
                 };
                 let f = Frozen { id, context: if on { frozen_context(now) } else { None } };
@@ -454,7 +454,7 @@ impl Terminal {
             cmd.pre_exec(move || {
                 libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGHUP);
                 if libc::getppid() != parent {
-                    return Err(std::io::Error::other("the bridge closed"));
+                    return Err(std::io::Error::other("vibeCAD closed"));
                 }
                 if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) < 0 {
                     return Err(std::io::Error::last_os_error());
@@ -469,7 +469,7 @@ impl Terminal {
         let copy = || ours.try_clone().map_err(|e| e.to_string());
         let (mut keyboard, mut output, screen) = (copy()?, copy()?, copy()?);
         let (keys, typed) = mpsc::channel::<Vec<u8>>();
-        // A program that does not read its input must not block the bridge.
+        // A program that does not read its input must not block vibeCAD.
         std::thread::spawn(move || {
             for k in typed {
                 if keyboard.write_all(&k).is_err() {

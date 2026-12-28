@@ -8,7 +8,7 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 const DEFAULT: &str = include_str!("defaults/CLAUDE.md");
-/// Belongs to the bridge and changes with it. A line "@app.md" in a rules file is replaced by it.
+/// Belongs to vibeCAD and changes with it. A line "@app.md" in a rules file is replaced by it.
 const APP: &str = include_str!("defaults/app.md");
 /// Kept small, because it goes into every session, and a prompt hook's output is cut if it is long.
 const TOTAL_LIMIT: usize = 8_000;
@@ -17,7 +17,7 @@ const FILE_LIMIT: usize = 6_000;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Level {
     Global,
-    /// Not used yet: the bridge has not been shown to know which folder a document is in.
+    /// Not used yet: vibeCAD has not been shown to know which folder a document is in.
     #[allow(dead_code)]
     Folder(String, String),
     Document(String, String),
@@ -60,7 +60,7 @@ fn root() -> Result<PathBuf, String> {
     Ok(config_dir()?.join("context"))
 }
 
-/// Creates the global file if it is missing, and keeps the bridge's own app.md current.
+/// Creates the global file if it is missing, and keeps vibeCAD's own app.md current.
 pub fn prepare() -> Result<(), String> {
     prepare_in(&root()?)
 }
@@ -187,7 +187,7 @@ fn run_in(root: &Path, step: &str, args: &Value, target: &Value) -> Value {
             json!({ "level": l.label(), "path": path, "exists": text.is_some(), "text": text.as_deref().map(body) })
         }).collect();
         return json!({ "ok": true, "files": files, "app": APP,
-            "folder": { "unknown": true, "reason": "the bridge cannot tell which Onshape folder a document is in yet" } });
+            "folder": { "unknown": true, "reason": "vibeCAD cannot tell which Onshape folder a document is in yet" } });
     }
     let level = match args["level"].as_str() {
         Some("global") => Level::Global,
@@ -195,7 +195,7 @@ fn run_in(root: &Path, step: &str, args: &Value, target: &Value) -> Value {
             Some(l @ Level::Document(..)) => l.clone(),
             _ => return stop("UNAVAILABLE", "No document is open"),
         },
-        Some("folder") => return stop("UNSUPPORTED", "The bridge cannot tell which Onshape folder a document is in yet. Use global or document."),
+        Some("folder") => return stop("UNSUPPORTED", "vibeCAD cannot tell which Onshape folder a document is in yet. Use global or document."),
         _ => return stop("INVALID_PARAMETER", "level must be global or document"),
     };
     let Some(path) = level.file(root) else { return stop("UNAVAILABLE", "This document's ID could not be read") };

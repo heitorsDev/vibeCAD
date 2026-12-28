@@ -26,7 +26,7 @@ const BINDING: &str = "__osbSend";
 const CONTROL: &str = "__osbControl";
 const INPUT: &str = "__osbInput";
 /// Isolated script world of the header; page scripts cannot use CONTROL.
-const HEADER_WORLD: &str = "onshape-bridge-header";
+const HEADER_WORLD: &str = "vibecad-header";
 const HOME: &str = "https://cad.onshape.com/documents";
 /// The page reports at least every 2 s; silence beyond this means it is stuck.
 const STALE_MS: u64 = 6000;
@@ -44,7 +44,7 @@ pub struct State {
     pub gate: Gate,
     /// How the window looks.
     pub style: Value,
-    /// Changes made by agents since the bridge started, newest last.
+    /// Changes made by agents since vibeCAD started, newest last.
     pub log: Vec<Value>,
     pub changes: u64,
     pub asks: u64,
@@ -75,21 +75,21 @@ fn socket_path() -> Result<PathBuf, String> {
 }
 
 pub fn runtime_dir() -> Result<PathBuf, String> {
-    let base = std::env::var_os("ONSHAPE_BRIDGE_RUNTIME")
+    let base = std::env::var_os("VIBECAD_RUNTIME")
         .or_else(|| std::env::var_os("XDG_RUNTIME_DIR"))
         .ok_or("XDG_RUNTIME_DIR is not set")?;
-    Ok(PathBuf::from(base).join("onshape-bridge"))
+    Ok(PathBuf::from(base).join("vibecad"))
 }
 
 fn profile_path() -> Result<PathBuf, String> {
-    if let Some(p) = std::env::var_os("ONSHAPE_BRIDGE_PROFILE") {
+    if let Some(p) = std::env::var_os("VIBECAD_PROFILE") {
         return Ok(p.into());
     }
     let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
-    Ok(PathBuf::from(home).join(".local/share/onshape-bridge/chromium"))
+    Ok(PathBuf::from(home).join(".local/share/vibecad/chromium"))
 }
 
-/// Remembers "off" between runs, so the bridge never turns itself back on.
+/// Remembers "off" between runs, so vibeCAD never turns itself back on.
 fn off_marker() -> Result<PathBuf, String> {
     Ok(profile_path()?.with_file_name("off"))
 }
@@ -130,7 +130,7 @@ pub fn update_headers(st: &State, pipe: &Pipe) {
 
 fn allowed_hosts() -> Vec<String> {
     let mut hosts = vec!["onshape.com".to_string()];
-    hosts.extend(std::env::var("ONSHAPE_BRIDGE_TEST_HOST")); // the mock page
+    hosts.extend(std::env::var("VIBECAD_TEST_HOST")); // the mock page
     hosts
 }
 
@@ -147,7 +147,7 @@ pub fn request(cmd: &str) -> Result<Value, String> {
 }
 
 pub fn request_within(cmd: &str, limit: Duration) -> Result<Value, String> {
-    let not_running = |_| "Onshape Bridge is not running. Start it with: onshape-bridge start".to_string();
+    let not_running = |_| "vibeCAD is not running. Start it with: vibecad start".to_string();
     let mut s = UnixStream::connect(socket_path()?).map_err(not_running)?;
     let limit = Some(limit);
     s.set_read_timeout(limit).and(s.set_write_timeout(limit)).map_err(|e| e.to_string())?;
@@ -165,6 +165,9 @@ pub fn start(url: Option<&str>) -> Result<(), String> {
     }
     if request("ping").is_ok() {
         return browser::open_window(&profile_path()?, url).map_err(|e| format!("cannot open a window: {e}"));
+    }
+    if std::env::var_os("VIBECAD_PROFILE").is_none() {
+        crate::moved::adopt()?;
     }
     let (socket, profile) = (socket_path()?, profile_path()?);
     private_dir(socket.parent().unwrap())?;
@@ -336,7 +339,7 @@ fn handle(msg: &Value, state: &Mutex<State>, pipe: &Arc<Pipe>, scripts: &[String
 
 pub fn current(st: &State) -> Value {
     if !st.sharing {
-        return json!({ "available": false, "reason": "The user turned the bridge off. They can turn it on with the switch at the top of the Onshape window." });
+        return json!({ "available": false, "reason": "The user turned vibeCAD off. They can turn it on with the switch at the top of the Onshape window." });
     }
     // The page you used last is the one the agent sees.
     let page = st
@@ -345,7 +348,7 @@ pub fn current(st: &State) -> Value {
         .filter(|(v, _)| v["target"].is_object())
         .max_by_key(|(v, _)| v["focused_at"].as_u64().unwrap_or(0));
     let Some((report, at)) = page else {
-        return json!({ "available": false, "reason": "No Onshape document tab is open in the bridge window." });
+        return json!({ "available": false, "reason": "No Onshape document tab is open in the vibeCAD window." });
     };
     let age = now_ms().saturating_sub(*at);
     if age > STALE_MS {
@@ -365,10 +368,10 @@ pub fn front_session(st: &State) -> Option<String> {
     live.max_by_key(|(_, (v, _))| v["focused_at"].as_u64().unwrap_or(0)).map(|(s, _)| s.clone())
 }
 
-/// For developing the bridge: runs a script in the page. It skips the permission gate, so it only
-/// exists when the user starts the bridge with ONSHAPE_BRIDGE_DEV set.
+/// For developing vibeCAD: runs a script in the page. It skips the permission gate, so it only
+/// exists when the user starts vibeCAD with VIBECAD_DEV set.
 fn dev_eval(script: &str, state: &Mutex<State>, pipe: &Pipe) -> Value {
-    if std::env::var_os("ONSHAPE_BRIDGE_DEV").is_none() {
+    if std::env::var_os("VIBECAD_DEV").is_none() {
         return json!({ "error": "unknown command" });
     }
     let script: String = serde_json::from_str(script).unwrap_or_default();
@@ -380,7 +383,7 @@ fn dev_eval(script: &str, state: &Mutex<State>, pipe: &Pipe) -> Value {
 }
 
 fn testing() -> bool {
-    std::env::var_os("ONSHAPE_BRIDGE_TEST_HOST").is_some()
+    std::env::var_os("VIBECAD_TEST_HOST").is_some()
 }
 
 /// Lets the end-to-end tests press a header button with a real click. Only with the mock page.
@@ -399,7 +402,7 @@ fn test_press_text(label: &str, state: &Mutex<State>, pipe: &Pipe) -> Value {
 
 /// Lets the end-to-end test press real keys and see the window. Only with the mock page.
 fn test_cdp(call: &str, state: &Mutex<State>, pipe: &Pipe) -> Value {
-    if !testing() && std::env::var_os("ONSHAPE_BRIDGE_DEV").is_none() {
+    if !testing() && std::env::var_os("VIBECAD_DEV").is_none() {
         return json!({ "error": "unknown command" });
     }
     let call: Value = serde_json::from_str(call).unwrap_or_default();

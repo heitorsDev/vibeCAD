@@ -30,14 +30,14 @@
   const unit3 = (v) => [...v].slice(0, 3).map((x) => +(+x).toFixed(5) + 0);
   const short = (name) => String(name ?? "").replace(/^bsedit\.GBT/, "");
 
-  // Real keyboard and mouse input, performed by the bridge. It only answers while a tool runs.
+  // Real keyboard and mouse input, performed by vibeCAD. It only answers while a tool runs.
   const pending = new Map();
   let inputs = 0;
   const input = (...steps) => new Promise((yes, no) => {
     const id = ++inputs;
     pending.set(id, { yes, no });
     window.__osbInput(JSON.stringify({ id, steps }));
-    setTimeout(() => { if (pending.delete(id)) no(new Stop("BRIDGE_ERROR", "The bridge did not perform the input")); }, 8000);
+    setTimeout(() => { if (pending.delete(id)) no(new Stop("BRIDGE_ERROR", "vibeCAD did not perform the input")); }, 8000);
   });
 
   // ---- where things live in the page ----
@@ -480,7 +480,7 @@
         return;
       }
       const label = p.optionNames[p.options.indexOf(want)], box = e.querySelector("osx-select");
-      if (!box) stop("UNSUPPORTED", `${id} uses a control the bridge does not know yet`);
+      if (!box) stop("UNSUPPORTED", `${id} uses a control vibeCAD does not know yet`);
       if (box.innerText.trim() === label) return;
       await click(box, { what: id });
       const rows = await until(() => { const r = [...document.querySelectorAll("[role=option]")].filter((x) => visible(x) && x.innerText.trim() === label); return r.length ? r : null; }, 2000);
@@ -494,7 +494,7 @@
       if (shown.boolean(e) !== null && !(await until(() => shown.boolean(field(id)) === want, 2000))) stop("BRIDGE_ERROR", `${id} did not change`);
     } else if (kind === "quantity" || kind === "text") {
       const box = e.querySelector(kind === "quantity" ? "input.os-param-number" : "input:not([type=checkbox]), textarea");
-      if (!box) stop("UNSUPPORTED", `${id} uses a control the bridge does not know yet`);
+      if (!box) stop("UNSUPPORTED", `${id} uses a control vibeCAD does not know yet`);
       await click(box, { what: id });
       await press("a", 2);
       await input({ k: "text", text: want });
@@ -502,13 +502,13 @@
       await wait(60);
     } else if (kind === "geometry") {
       const list = e.querySelector(".os-param-query-list");
-      if (!list) stop("UNSUPPORTED", `${id} uses a control the bridge does not know yet`);
+      if (!list) stop("UNSUPPORTED", `${id} uses a control vibeCAD does not know yet`);
       if (!list.className.includes("os-param-query-list-focus")) await click(list.querySelector(".os-param-query-list-label") ?? list, { what: id });
       if (!(await until(() => field(id)?.querySelector(".os-param-query-list-focus"), 2000))) stop("BRIDGE_ERROR", `${id} could not be activated`);
       selectionList().reset(want.map(pickOf));
       const count = () => field(id)?.querySelectorAll(".os-param-selection-list-entry").length;
       if (!(await until(() => count() === want.length, 3000))) stop("INVALID_PARAMETER", `Onshape accepted ${count()} of the ${want.length} items for ${id}`, { accepts: filter(p.filter) });
-    } else stop("UNSUPPORTED", `${id} cannot be set by the bridge yet`);
+    } else stop("UNSUPPORTED", `${id} cannot be set by vibeCAD yet`);
   }
 
   // ---- edits: plans[x] checks and describes a change, edits[x] makes it ----
@@ -542,7 +542,7 @@
       for (const i of ids) if (attempt(() => selectionOf(i).matchesSelectionFilter(p.filter)) === false && metadata()[i]) bad(`${i} is not a kind of geometry it accepts`);
       return ids;
     }
-    return bad("cannot be set by the bridge yet");
+    return bad("cannot be set by vibeCAD yet");
   }
   /// "Top" and other named reference geometry, or a sketch, become the ID Onshape uses for them.
   const planeId = (x) => {
@@ -737,7 +737,7 @@
     if (o?.test && !(await until(() => o.test(findFeature(id)), 5000))) stop("BRIDGE_ERROR", "Onshape did not apply it");
     await settled();
     const undo = a.action === "rename" ? { action: "rename", feature: id, name: old } : o?.undo ? { action: o.undo, feature: id } : a.action === "roll_to_here" ? { action: "roll_to_end" } : null;
-    return { applied: true, ...read.get_model(), ...(undo ? { undo: { tool: "organize_features", args: undo } } : { undo_note: "The bridge cannot revert this. The user can press Ctrl+Z." }) };
+    return { applied: true, ...read.get_model(), ...(undo ? { undo: { tool: "organize_features", args: undo } } : { undo_note: "vibeCAD cannot revert this. The user can press Ctrl+Z." }) };
   };
 
   // ---- showing things ----
@@ -773,7 +773,7 @@
 
   // __OSB_MORE__
 
-  // ---- entry points used by the bridge ----
+  // ---- entry points used by vibeCAD ----
   const answer = async (f) => {
     try { return { ok: true, ...(await f()) }; } catch (e) {
       if (e instanceof Stop) return { ok: false, error: { code: e.code, message: e.message, ...(e.data ?? {}) } };

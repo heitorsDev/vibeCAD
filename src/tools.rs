@@ -11,7 +11,7 @@ const EDIT_LIMIT: Duration = Duration::from_secs(150);
 const ANSWER_LIMIT: Duration = Duration::from_secs(180);
 const LOG_SIZE: usize = 200;
 
-/// Definitions shown to agents, from tools.json. "x" says how the bridge treats the tool:
+/// Definitions shown to agents, from tools.json. "x" says how vibeCAD treats the tool:
 /// read (never asks), show (changes only the view or selection) or edit (goes through the gate).
 /// "pending" tools have not run in real Onshape yet. Agents neither see nor reach them.
 pub fn definitions() -> Value {
@@ -37,7 +37,7 @@ pub fn pending() -> Vec<String> {
 
 /// Developers and the tests can run pending tools. The permission gate still applies.
 pub fn try_pending() -> bool {
-    std::env::var_os("ONSHAPE_BRIDGE_DEV").is_some()
+    std::env::var_os("VIBECAD_DEV").is_some()
 }
 
 fn kind(name: &str) -> Option<String> {
@@ -86,7 +86,7 @@ pub fn run(call: &Value, state: &Mutex<State>, turn: &Mutex<()>, pipe: &Pipe) ->
             return fail("NOT_FOUND", "That change was already undone");
         }
         if entry["undo"].is_null() {
-            return fail("UNSUPPORTED", "The bridge cannot revert that change. The user can press Ctrl+Z in Onshape.");
+            return fail("UNSUPPORTED", "vibeCAD cannot revert that change. The user can press Ctrl+Z in Onshape.");
         }
         page_tool = entry["undo"]["tool"].as_str().unwrap_or("").to_string();
         page_args = entry["undo"]["args"].clone();
@@ -310,9 +310,9 @@ fn question(mut card: Value, state: &Mutex<State>, pipe: &Pipe) -> Option<Answer
 
 /// A desktop notification. The window is never raised: that would take your focus and pointer.
 fn notify(text: &str) {
-    if std::env::var_os("ONSHAPE_BRIDGE_HEADLESS").is_none() {
+    if std::env::var_os("VIBECAD_HEADLESS").is_none() {
         let quiet = std::process::Stdio::null;
-        let note = std::process::Command::new("notify-send").args(["--app-name=Onshape Bridge", "Onshape Bridge", text])
+        let note = std::process::Command::new("notify-send").args(["--app-name=vibeCAD", "vibeCAD", text])
             .stdin(quiet()).stdout(quiet()).stderr(quiet()).spawn();
         if let Ok(mut child) = note {
             std::thread::spawn(move || child.wait());
@@ -407,7 +407,7 @@ fn one_input(session: &str, scale: f64, s: &Value, pipe: &Pipe) -> Result<(), St
     let mouse = |kind: &str, x: &Value, y: &Value, button: &str, count: u64| {
         let (Some(xx), Some(yy)) = (x.as_f64(), y.as_f64()) else { return Err("bad pointer position".to_string()) };
         if yy < HEADER_HEIGHT {
-            return Err("tools cannot click the bridge header".into());
+            return Err("tools cannot click the vibeCAD header".into());
         }
         let buttons = if kind == "mouseReleased" { 0 } else if button == "left" { 1 } else if button == "right" { 2 } else { 0 };
         send("Input.dispatchMouseEvent", json!({ "type": kind, "x": xx * scale, "y": yy * scale, "button": button, "buttons": buttons,

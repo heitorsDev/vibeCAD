@@ -128,7 +128,7 @@ fn hyprland(question: &str) -> Option<Value> {
     serde_json::from_str(&text).ok()
 }
 
-/// Where the bridge's windows are on the desktop, so the glass lines up with the wallpaper.
+/// Where vibeCAD's windows are on the desktop, so the glass lines up with the wallpaper.
 fn windows(pid: u32) -> Value {
     let (Some(clients), Some(monitors)) = (hyprland("j/clients"), hyprland("j/monitors")) else { return json!([]) };
     let list = clients.as_array().into_iter().flatten().filter(|c| c["pid"] == pid).filter_map(|c| {
