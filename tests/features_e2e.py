@@ -81,7 +81,14 @@ try:
         u = edit("undo_change", change_id=one["change_id"]); assert u["ok"] and "warning" not in u and now("faces", by_id["feature_id"])[0]["feature_id"] == "S1", u
         u = edit("undo_change", change_id=by_id["change_id"]); assert u["ok"], u; ok("a sketch given by ID is recognised in what Onshape stored, and undo can choose it again")
         js("mock.wrongSketch=true"); r = edit("add_feature", type="extrude", parameters={"faces": ["Sketch 1"]}); js("mock.wrongSketch=false")
-        assert code(r) == "INVALID_PARAMETER" and len(names()) == 2, r; ok("another sketch than the one asked for is noticed")
+        assert code(r) == "INVALID_PARAMETER" and r["error"]["applied"] is False and len(names()) == 2, r; ok("another sketch than the one asked for is noticed")
+
+        # ---- did it change anything? ----
+        r = edit("edit_feature", answer=None, feature="Nope", parameters={}); assert r["error"]["applied"] is False, r
+        r = edit("edit_feature", answer="Deny", feature="Extrude 1", parameters={"depth": "30 mm"}); assert code(r) == "DENIED" and r["error"]["applied"] is False, r
+        r = edit("edit_feature", feature="Extrude 1", parameters={"depth": "13 mm"}); assert code(r) == "REGEN_ERROR" and r["error"]["applied"] is False, r
+        js("mock.deaf=true"); r = edit("organize_features", action="rename", feature="Extrude 1", name="Late"); js("mock.deaf=false")
+        assert code(r) == "BRIDGE_ERROR" and r["error"]["applied"].startswith("unknown"), r; ok("a failure says that nothing changed, but only when that is certain")
 
     assert js("mock.keys.length") == 0 and js("mock.pressed") == 0, "a feature edit sent input"; ok("no feature edit sent a click or a key")
     assert not moved, moved; ok("the revision in each reply is the current one")

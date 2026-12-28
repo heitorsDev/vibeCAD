@@ -149,7 +149,12 @@ pub fn run(call: &Value, state: &Mutex<State>, turn: &Mutex<()>, pipe: &Pipe) ->
             None => fail("DENIED", "The user did not answer in time"),
         };
     }
-    edit(&call, name, &session, state, pipe, &in_page)
+    let mut out = edit(&call, name, &session, state, pipe, &in_page);
+    // Whatever failed before the change was sent, changed nothing.
+    if out["error"].is_object() && out["error"]["applied"].is_null() {
+        out["error"]["applied"] = json!(false);
+    }
+    out
 }
 
 fn client_name(call: &Value) -> String {
@@ -269,7 +274,8 @@ fn edit(call: &Value, name: &str, session: &str, state: &Mutex<State>, pipe: &Pi
     let started = now_ms();
     let mut out = active(state, session, pipe, || in_page("apply", EDIT_LIMIT));
     out["took_ms"] = json!(now_ms() - started);
-    if out["error"]["code"] == "BRIDGE_ERROR" {
+    // The page says whether anything was changed. No answer from the page means nobody knows.
+    if out["ok"] != true && out["error"]["applied"].is_null() {
         out["error"]["applied"] = json!("unknown: read the model again before doing anything else");
     }
     if !note.is_empty() {

@@ -72,8 +72,12 @@
       }
       if (!(await closeFeature("accept"))) stop("BRIDGE_ERROR", "Onshape did not accept the feature");
     } catch (e) {
-      const clean = (await abandon(was).catch(() => false));
-      if (e instanceof Stop && !clean && !e.message.includes(UNSURE)) e.message += ` ${UNSURE}`;
+      const clean = await abandon(was).catch(() => false);
+      if (e instanceof Stop) {
+        // If it never opened, it may still open late. So that is not certain.
+        if (clean && id) e.data = { ...e.data, applied: false };
+        else if (!e.message.includes(UNSURE)) e.message += ` ${UNSURE}`;
+      }
       throw e;
     } finally { seen.end(); }
     // Onshape turns an accept into a cancel when it finds a value invalid, and then takes about half a second to
@@ -81,7 +85,7 @@
     await wait(800);
     await settled();
     const lost = rows.filter((r) => !holds(r.p, paramOf(id, r.p.parameterId), r.v));
-    if (!model().featureIdToFeature.has(id) || (rows.length && lost.length === rows.length)) stop("REGEN_ERROR", "Onshape closed the feature without keeping the change. Read the model again.");
+    if (!model().featureIdToFeature.has(id) || (rows.length && lost.length === rows.length)) stop("REGEN_ERROR", "Onshape closed the feature without keeping the change.", stored() === was ? { applied: false } : {});
     return { id };
   }
 

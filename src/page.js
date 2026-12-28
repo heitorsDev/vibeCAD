@@ -601,7 +601,17 @@
   // __OSB_MORE__
 
   // ---- entry points used by vibeCAD ----
-  const answer = async (f) => ({ ...(await outcome(f)), page_report: attempt(() => window.__osbReport()) });
+  let touched = false;
+  const answer = async (f) => ({ ...(await f()), page_report: attempt(() => window.__osbReport()) });
+  /// For a change that failed: false only if it is certain that nothing in the document changed.
+  const touch = () => { touched = true; };
+  for (const [k, f] of Object.entries(act)) act[k] = (...a) => { touch(); return f(...a); };
+  const change = async (f) => {
+    touched = false;
+    const out = await outcome(f);
+    if (!out.ok) out.error.applied = !touched || out.error.applied === false ? false : "unknown: read the model again before doing anything else";
+    return out;
+  };
   const outcome = async (f) => {
     try { return { ok: true, ...(await f()) }; } catch (e) {
       if (e instanceof Stop) return { ok: false, error: { code: e.code, message: e.message, ...(e.data ?? {}) } };
@@ -609,12 +619,12 @@
     }
   };
   window.__osb = {
-    run: (name, args) => answer(() => (read[name] ?? stop("UNSUPPORTED", `${name} is not available`))(args ?? {})),
-    plan: (name, args) => answer(async () => {
+    run: (name, args) => answer(() => outcome(() => (read[name] ?? stop("UNSUPPORTED", `${name} is not available`))(args ?? {}))),
+    plan: (name, args) => answer(() => outcome(async () => {
       const { place, document, subjects, always_ask, affects, changes } = await (plans[name] ?? stop("UNSUPPORTED", `${name} is not available`))(args ?? {});
       return { place, document, subjects, always_ask, affects, changes };
-    }),
+    })),
     ...uiEntry,
-    apply: (name, args) => answer(() => (edits[name] ?? stop("UNSUPPORTED", `${name} is not available`))(args ?? {})),
+    apply: (name, args) => answer(() => change(() => (edits[name] ?? stop("UNSUPPORTED", `${name} is not available`))(args ?? {}))),
   };
 })();

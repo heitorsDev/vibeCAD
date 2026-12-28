@@ -258,6 +258,7 @@
     const plan = sketchPlan(a), { old, steps, rules, sizes, sets, gone } = plan, names = {}, made = { entities: [], constraints: [], dimensions: [] };
     const before = partNames().length, was = stored();
     let c, id, report;
+    touch();
     try {
       if (old) { selectionList().reset([]); command("OPEN_FEATURE_WITH_ID", old.id); }
       else { selectionList().reset([pickOf(plan.plane)]); command("CREATE_FEATURE", "newSketch", attempt(() => findSpec("newSketch").getNamespace()) || ""); }
@@ -283,6 +284,7 @@
       if (!(await closeSketch(a.preview ? "cancel" : "accept"))) stop("BRIDGE_ERROR", "The sketch did not close");
     } catch (e) {
       const clean = await closeSketch("cancel").catch(() => false) && await until(() => stored() === was, 8000);
+      if (e instanceof Stop && clean && id) e.data = { ...e.data, applied: false };
       if (e instanceof Stop) { e.message += clean ? " Nothing was changed." : " vibeCAD could not confirm that everything was put back. Read the model again."; }
       throw e;
     }
