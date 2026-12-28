@@ -1,5 +1,5 @@
 [
-  {"name":"get_model","x":"read","description":"Features (with IDs, state and errors), parts with sizes, variables and rollback position of the open Part Studio; or the instances and mates of the open Assembly.","args":{}},
+  {"name":"get_model","x":"read","description":"Features (with IDs, state and errors), parts with sizes, variables and rollback position of the open Part Studio.","args":{}},
   {"name":"get_feature","x":"read","description":"Every parameter value and input of one feature.","args":{"feature":{"type":"string","description":"Feature ID, or its exact name","required":true}}},
   {"name":"get_sketch","x":"read","description":"Entities, constraints and dimensions of one sketch, in the sketch plane.","args":{"sketch":{"type":"string","description":"Sketch feature ID or exact name","required":true}}},
   {"name":"list_feature_types","x":"read","description":"Feature types usable in this tab, built-in and custom. Use the returned type with describe_feature_type and add_feature.","args":{"search":{"type":"string","description":"Only types containing this text"}}},
@@ -8,6 +8,7 @@
     "kind":{"type":"string","enum":["face","edge","vertex"]},"shape":{"type":"string","enum":["plane","cylinder","cone","sphere","torus","revolved","extruded","line","circle","ellipse","spline","other"]},
     "part":{"type":"string","description":"Part name or ID"},"feature":{"type":"string","description":"Only geometry this feature made"},"radius_mm":{"type":"number"},
     "facing":{"type":"string","description":"Planar faces looking this way: +X -X +Y -Y +Z -Z"},"furthest":{"type":"string","description":"Only the item(s) furthest along +X -X +Y -Y +Z -Z. The top face is kind=face, facing=+Z, furthest=+Z"},
+    "instance":{"type":"string","pending":true,"description":"In an Assembly: the instance to look at, by ID or name. Positions are then in the part's own coordinates"},
     "ids":{"type":"array","items":{"type":"string"}},"limit":{"type":"integer","minimum":1,"maximum":200}}},
   {"name":"measure","x":"show","description":"Selects the items on screen and returns Onshape's own measurement: size of one item, or distance and angle between two.","args":{"items":{"type":"array","description":"IDs or references","required":true}}},
   {"name":"highlight","x":"show","description":"Selects items on screen so the user can see what you mean.","args":{"items":{"type":"array","description":"IDs or references","required":true}}},
@@ -20,5 +21,14 @@
     "type":{"type":"string","required":true},"parameters":{"type":"object","description":"As in edit_feature. Omitted parameters keep their defaults."},"name":{"type":"string","description":"A meaningful name for the new feature"},"preview":{"type":"boolean"}}},
   {"name":"organize_features","x":"edit","description":"Renames, suppresses, unsuppresses or deletes a feature, or moves the rollback bar.","args":{
     "action":{"type":"string","enum":["rename","suppress","unsuppress","delete","roll_to_here","roll_to_end"],"required":true},"feature":{"type":"string"},"name":{"type":"string","description":"New name, for rename"}}},
-  {"name":"undo_change","x":"edit","description":"Reverts one change made by an agent, by its change_id. Refuses if the user changed the same values since.","args":{"change_id":{"type":"integer","required":true}}}
+  {"name":"undo_change","x":"edit","description":"Reverts one change made by an agent, by its change_id. Refuses if the user changed the same values since.","args":{"change_id":{"type":"integer","required":true}}},
+  {"name":"get_assembly","pending":true,"x":"read","description":"Instances (with IDs, part, fixed, suppressed, position, errors) and mates of the open Assembly. For faces of an instance, use query_geometry with its instance.","args":{}},
+  {"name":"insert_instance","pending":true,"x":"edit","description":"Inserts one part of this document into the open Assembly, at the origin. Mate it afterwards.","args":{"part":{"type":"string","description":"Exact part name, as in its Part Studio","required":true}}},
+  {"name":"add_mate","pending":true,"x":"edit","description":"Mates two instances by reference, without clicking in the 3D view. describe_feature_type with type=mate lists the types and parameters.","args":{
+    "type":{"type":"string","description":"A mateType option. FASTENED if omitted"},
+    "first":{"type":"object","required":true,"description":"{instance: ID or name, item: ID or reference from query_geometry with that instance, at: \"face_centre\"}. This one usually moves"},
+    "second":{"type":"object","required":true,"description":"As first, on another instance"},
+    "parameters":{"type":"object","description":"Other mate parameters, such as offsets and limits"},"preview":{"type":"boolean","description":"Try it, report where the parts go, then cancel"}}},
+  {"name":"organize_instances","pending":true,"x":"edit","description":"Fixes, suppresses, hides or deletes one instance of the open Assembly, or reverses that. Also deletes a mate.","args":{
+    "action":{"type":"string","enum":["fix","unfix","suppress","unsuppress","hide","show","delete"],"required":true},"item":{"type":"string","description":"Instance or mate, by ID or exact name","required":true}}}
 ]

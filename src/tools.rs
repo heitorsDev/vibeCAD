@@ -13,8 +13,31 @@ const LOG_SIZE: usize = 200;
 
 /// Definitions shown to agents, from tools.json. "x" says how the bridge treats the tool:
 /// read (never asks), show (changes only the view or selection) or edit (goes through the gate).
+/// "pending" tools have not run in real Onshape yet. Agents neither see nor reach them.
 pub fn definitions() -> Value {
+    let all = every_tool();
+    let on = |v: &Value| v["pending"] != true || try_pending();
+    let mut shown: Vec<Value> = all.as_array().into_iter().flatten().filter(|t| on(t)).cloned().collect();
+    for t in &mut shown {
+        if let Some(args) = t["args"].as_object_mut() {
+            args.retain(|_, a| on(a));
+            args.values_mut().filter_map(Value::as_object_mut).for_each(|a| drop(a.shift_remove("pending")));
+        }
+    }
+    shown.into()
+}
+
+fn every_tool() -> Value {
     serde_json::from_str(include_str!("tools.json")).expect("tools.json is checked by a test")
+}
+
+pub fn pending() -> Vec<String> {
+    every_tool().as_array().into_iter().flatten().filter(|t| t["pending"] == true).filter_map(|t| t["name"].as_str().map(str::to_string)).collect()
+}
+
+/// Developers and the tests can run pending tools. The permission gate still applies.
+pub fn try_pending() -> bool {
+    std::env::var_os("ONSHAPE_BRIDGE_DEV").is_some()
 }
 
 fn kind(name: &str) -> Option<String> {
@@ -37,6 +60,9 @@ pub fn run(call: &Value, state: &Mutex<State>, turn: &Mutex<()>, pipe: &Pipe) ->
     let mut call = call.clone();
     let name = call["tool"].as_str().unwrap_or("").to_string();
     let name = name.as_str();
+    if !try_pending() && pending().iter().any(|p| p == name) {
+        return fail("UNSUPPORTED", format!("{name} is built, but has not been checked in real Onshape yet, so it is off. Give the user the manual steps."));
+    }
     let Some(kind) = kind(name) else { return fail("UNSUPPORTED", format!("There is no tool named {name}")) };
     let session = {
         let mut st = state.lock().unwrap();
@@ -434,11 +460,19 @@ mod tests {
 
     #[test]
     fn every_tool_is_defined_properly() {
-        for t in definitions().as_array().unwrap() {
+        for t in every_tool().as_array().unwrap() {
             let name = t["name"].as_str().unwrap();
             assert!(matches!(t["x"].as_str().unwrap(), "read" | "show" | "pick" | "edit"), "{name}");
             assert!(t["args"].is_object() && t["description"].as_str().unwrap().len() > 20, "{name}");
         }
+    }
+
+    #[test]
+    fn unchecked_tools_are_hidden() {
+        let shown = definitions();
+        assert!(!pending().is_empty());
+        assert!(pending().iter().all(|p| shown.as_array().unwrap().iter().all(|t| t["name"] != p.as_str())));
+        assert!(shown.as_array().unwrap().iter().any(|t| t["name"] == "edit_feature"));
     }
 
     #[test]

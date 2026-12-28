@@ -14,6 +14,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const ADAPTER: &str = include_str!("adapter.js");
 const TOOLS: &str = include_str!("page.js");
+/// Goes inside page.js, so it shares its helpers.
+const MORE_TOOLS: &str = include_str!("page_assembly.js");
 /// Everything drawn around Onshape, as one script. Each part checks that it is on an allowed page.
 const HEADER: &str = concat!("(() => {\n\"use strict\";\nif (window !== window.top || window.__osbHeader) return;\nconst allowed = __OSB_HOSTS__, host = location.hostname;\n",
     "if (!allowed.some((h) => host === h || host.endsWith(\".\" + h))) return;\n",
@@ -185,7 +187,7 @@ pub fn start(url: Option<&str>) -> Result<(), String> {
     let (s, p, pid) = (state.clone(), pipe.clone(), child.id());
     std::thread::spawn(move || crate::style::watch(s, p, pid));
     let hosts_json = json!(hosts).to_string();
-    let scripts = [ADAPTER, HEADER, TOOLS].map(|s| s.replace("__OSB_HOSTS__", &hosts_json).replace("__OSB_TERMINAL_CSS__", &json!(TERMINAL_CSS).to_string()));
+    let scripts = [ADAPTER, HEADER, TOOLS].map(|s| s.replace("// __OSB_MORE__", MORE_TOOLS).replace("__OSB_PENDING__", if crate::tools::try_pending() { "true" } else { "false" }).replace("__OSB_HOSTS__", &hosts_json).replace("__OSB_TERMINAL_CSS__", &json!(TERMINAL_CSS).to_string()));
     pipe.send(None, "Target.setDiscoverTargets", json!({ "discover": true }));
     for msg in messages {
         if !pipe.resolve(&msg) {

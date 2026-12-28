@@ -54,13 +54,15 @@
   const need = (kind) => { if (kindOfTab() !== kind) stop("UNSUPPORTED", `This needs a ${kind} tab. The open tab is: ${kindOfTab() ?? "another type"}`); };
   const selectionList = () => mgr().getAllSelectionLists().find((l) => l._listName === "selectionList");
   // Onshape keeps several view managers; a preview lives in another one than the finished model.
+  let scope = null; // one instance of an assembly, while its geometry is being read
   const studio = () => {
+    if (scope) return scope.studio;
     const all = Object.values(model().viewer.getModelViewManagers().modelViewManagers).map((m) => m?.displayedPartStudio).filter(Boolean);
     const bodies = (s) => Object.keys(s.bodyComponent.idToMetaData).length;
     return all.sort((a, b) => bodies(b) - bodies(a))[0] ?? stop("UNAVAILABLE", "The 3D model has not loaded yet");
   };
   const metadata = () => studio().bodyComponent.idToMetaData;
-  const selectionOf = (id) => btTs.selection.createSelectionFromDeterministicId(id);
+  const selectionOf = (id) => btTs.selection.createSelectionFromDeterministicId(id, scope?.occurrence);
   const place = () => {
     const cut = document.title.lastIndexOf(" | ");
     return { document: document.title.slice(0, cut), tab: document.title.slice(cut + 3) };
@@ -141,6 +143,7 @@
 
   /// Finds what a reference means now: by ID, else by description. Never picks between candidates.
   function resolve(ref, field) {
+    if (scope && typeof ref === "string") return metadata()[ref]?.bodyId === scope.part ? ref : stop("NOT_FOUND", `${scope.name} has no geometry with the ID ${ref}. Query it again.`);
     if (typeof ref === "string") {
       const e = entity(ref);
       if (e) return ref;
@@ -153,9 +156,9 @@
     const same = (e) => e && ["kind", "shape", "part", "feature_id"].every((k) => ref[k] === undefined || ref[k] === e[k])
       && ["radius", "length"].every((k) => typeof ref[k] !== "number" || near(e[k], ref[k], 0.01))
       && ["centre", "facing"].every((k) => !Array.isArray(ref[k]) || (Array.isArray(e[k]) && ref[k].every((x, i) => near(e[k][i], x, 0.01))));
-    if (ref.id && same(entity(ref.id))) return ref.id;
+    if (ref.id && same(entity(ref.id)) && (!scope || metadata()[ref.id].bodyId === scope.part)) return ref.id;
     if (ref.kind === undefined || (ref.centre === undefined && ref.radius === undefined)) stop("NOT_FOUND", `${field ?? "The reference"} no longer matches the model. Query again.`);
-    const found = Object.keys(metadata()).map(entity).filter(same);
+    const found = Object.keys(metadata()).map((i) => entity(i)).filter((e) => same(e) && (!scope || e.part_id === scope.part));
     if (found.length === 1) return found[0].id;
     if (!found.length) stop("NOT_FOUND", `${field ?? "The reference"} no longer matches anything in the model. Query again.`);
     stop("AMBIGUOUS", `${found.length} items match. Choose one, or ask the user to pick.`, { candidates: found.slice(0, 20) });
@@ -347,12 +350,23 @@
   };
 
   read.query_geometry = (a) => {
-    need("Part Studio");
+    if (a.instance === undefined) { need("Part Studio"); return query_geometry(a); }
+    if (!__OSB_PENDING__) stop("UNSUPPORTED", "Reading the geometry of an instance has not been checked in real Onshape yet");
+    need("Assembly");
+    if (a.part || a.feature) stop("INVALID_PARAMETER", "With an instance, part and feature do not apply");
+    const n = findInstance(a.instance), id = idOf(n);
+    const out = within(n, () => query_geometry(a));
+    out.items.forEach((e) => { e.instance = id; delete e.feature; delete e.feature_id; });
+    return { ...out, sizes: "mm, in the part's own coordinates. get_assembly has the instance's position" };
+  };
+  const query_geometry = (a) => {
     const dir = a.facing ? AXES[String(a.facing).toLowerCase()] ?? stop("INVALID_PARAMETER", "facing must be one of +X -X +Y -Y +Z -Z") : null;
     const far = a.furthest ? AXES[String(a.furthest).toLowerCase()] ?? stop("INVALID_PARAMETER", "furthest must be one of +X -X +Y -Y +Z -Z") : null;
     const feature = a.feature ? findFeature(a.feature).getFeatureId() : null;
     if (a.part && !parts().some((p) => p.id === a.part || p.name === a.part)) stop("NOT_FOUND", `There is no part "${a.part}"`, { parts: parts().map((p) => p.name) });
-    let found = (a.ids ?? Object.keys(metadata())).map((i) => entity(i)).filter(Boolean).filter((e) =>
+    const all = (a.ids ?? Object.keys(metadata())).map((i) => entity(i)).filter((e) => e && (!scope || e.part_id === scope.part));
+    if (scope && all.length && !all.some((e) => e.kind)) stop("UNAVAILABLE", "The geometry of this instance could not be read");
+    let found = all.filter((e) =>
       (!a.kind || e.kind === a.kind) && (!a.shape || e.shape === a.shape) && (!a.part || e.part === a.part || e.part_id === a.part)
       && (!feature || metadata()[e.id].featureIds?.includes(feature))
       && (a.radius_mm === undefined || near(e.radius, a.radius_mm, 0.01))
@@ -557,7 +571,7 @@
   const recalculated = () => { let n = 0; const s = attempt(() => model().computedDataProcessedSubject.subscribe(() => { n++; })); return { count: () => n, end: () => attempt(() => s.unsubscribe()) }; };
 
   /// Sets fields one by one, waits for Onshape's result, then accepts or cancels.
-  async function fill(rows, base, preview) {
+  async function fill(rows, base, preview, report = () => ({ parts: parts().map(({ id, name, box }) => ({ id, name, box })) })) {
     const seen = recalculated();
     try {
       for (const { p, v } of rows) {
@@ -571,7 +585,7 @@
       const title = dialog()?.querySelector(".ns-dialog-title.has-regen-error");
       const error = title ? title.dataset.bsOriginalTitle ?? "Onshape could not build this" : null;
       if (error || preview) {
-        const result = { parts: parts().map(({ id, name, box }) => ({ id, name, box })) };
+        const result = error ? null : report();
         if (!(await cancel())) stop("BRIDGE_ERROR", "The dialog could not be closed. Ask the user to cancel it.");
         await settled();
         if (error) stop("REGEN_ERROR", `${error} The change was cancelled.`);
@@ -756,6 +770,8 @@
     if (!b) stop("UNSUPPORTED", "There is no 3D view in this tab");
     return { clip: { x: b.x, y: b.y, width: b.width, height: b.height, scale: Math.min(1, 1000 / b.width) } };
   };
+
+  // __OSB_MORE__
 
   // ---- entry points used by the bridge ----
   const answer = async (f) => {

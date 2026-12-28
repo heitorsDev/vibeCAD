@@ -1,0 +1,88 @@
+<!doctype html><title>Doc A | Assembly 1</title>
+<!-- A stand-in for Onshape. Element names and data shapes were copied from what was read in the real
+     page (client 1.225). It proves the bridge's own steps, not that Onshape still works this way. -->
+<style>body{margin:0;height:900px;font:14px sans-serif}.navbar{height:30px}.os-list-item,.os-tab-bar-tab,.child-item-container,.context-menu-item,[role=option],.tool,.notice-pane-toggle-button{display:block;width:240px;height:22px}
+#tabs{position:fixed;bottom:0;left:0;display:flex}#side{position:absolute;left:0;top:80px}.feature-dialog-main,#assembly-insert-dialog,#menu{position:absolute;left:300px;top:90px;width:420px;background:#fff;border:1px solid}#menu{left:260px}
+.ace_editor{position:absolute;left:300px;top:80px;width:600px;height:400px}.ace_editor textarea{width:100%;height:100%;box-sizing:border-box}#bar{position:absolute;left:0;top:32px;display:flex}#bar .tool{width:150px}#notices{position:absolute;left:300px;top:500px}
+.ns-dialog-button-ok,.ns-dialog-button-cancel,[data-automation=ok-button],[data-automation=cancel-button]{display:inline-block;width:40px;height:22px;background:#ccc}</style>
+<nav class="navbar fixed-top"></nav><div id="bar"></div><div id="side"></div><div id="pop"></div><div id="tabs"></div>
+<script>
+const subject=()=>{const f=new Set();return{subscribe(g){f.add(g);return{unsubscribe:()=>f.delete(g)}},fire(v){f.forEach(g=>g(v))}}};
+const $=s=>document.querySelector(s),el=h=>{const t=document.createElement('template');t.innerHTML=h.trim();return t.content.firstChild};
+window.mock={compileMs:300,failMates:false,mangle:false,trusted:true};
+document.addEventListener('mousedown',e=>{if(!e.isTrusted)mock.trusted=false},true);
+const list={_listName:'selectionList',items:[],eventObservable:subject(),toArray(){return this.items},reset(x){this.items=x;this.eventObservable.fire()}};
+const changed=subject(),TABS=[{id:'a1',name:'Assembly 1',icon:'assembly'},{id:'f1',name:'Feature Studio 1',icon:'feature-studio-element'},{id:'p1',name:'Part Studio 1',icon:'partstudio'}];
+let open='a1',seq=3;
+// ---- assembly ----
+const mk=(id,name,part,at)=>({id,part,at,fixed:false,suppressed:false,hidden:false,attributes:{id,nodeId:id,name_:name,elementId:'p1',microversionId:'m9',documentId:'',hasRegenError:0,regenErrorMsg:'',isAssemblyRoot:false},
+  get(k){return this.attributes[k]},getPartId(){return part},getOccurrencePath:()=>[id],getOccurrence:()=>({path:id}),getFixed(){return this.fixed},getIsSuppressed(){return this.suppressed},isHidden(){return this.hidden},isAssembly:()=>false,isPart:()=>true});
+let inst=[mk('I1','Part 1 <1>','JHD',[0,0,0]),mk('I2','Part 2 <1>','JLD',[.05,0,0])],mates=[];
+const root={id:'ROOT',attributes:{isAssemblyRoot:true,name_:'Assembly 1',nodeId:'ROOT'},get(k){return this.attributes[k]}};
+const face=(part,name,z,kind='isPlanarFace')=>({bodyId:part,bodyMetaData:{name},kind,z,geometries:[{surfaceParameters:[]}],featureIds:['F1']});
+const META={JIK:face('JHD','Part 1',.025),JIL:face('JHD','Part 1',0),JIC:face('JHD','Part 1',.01,'isCylinder'),JLG:face('JLD','Part 2',.03),JLH:face('JLD','Part 2',0)};
+const studio={bodyComponent:{idToMetaData:META},getEntityBounds:id=>({min:[0,0,META[id].z],max:[.02,.02,META[id].z]})};
+const viewer={getModelViewManagers:()=>({modelViewManagers:{a:null,b:{partStudios:{'p1-m9':studio}}}}),
+  getBodyManager:()=>({occurrences:new Map(inst.map((n,i)=>[(17+i)+'.'+n.part,{getOccurrenceData:()=>({transform:new Float64Array([1,0,0,0,0,1,0,0,0,0,1,0,...n.at,1])})}]))})};
+const assembly={isAssembly:()=>true,isPartStudio:()=>false,definition:{assembly:{nodeId:'ROOT'}},getNodeModelFromNodeId:id=>id==='ROOT'?root:inst.find(n=>n.id===id)??mates.find(m=>m.id===id),
+  getAssemblyFeature:id=>mates.find(m=>m.id===id),nodesChangedSubject:changed,isOperationInProgressSubject:subject(),computedDataProcessedSubject:subject(),regenErrors:{errors:[]}};
+const other={isAssembly:()=>false,isPartStudio:()=>open==='p1',nodesChangedSubject:changed,isOperationInProgressSubject:subject(),regenErrors:{errors:[]}};
+const drawList=()=>{$('#side').replaceChildren(...open!=='a1'?[]:[el(`<div class="os-list-item is-instance" data-id="ROOT"><span>Assembly 1</span></div>`),
+  ...inst.map(n=>el(`<div class="os-list-item is-instance" data-id="${n.id}"><b class="os-list-item-inner"><i></i><span>${n.attributes.name_.replace('<','&lt;')}</span></b></div>`)),
+  ...mates.map(m=>el(`<div class="os-list-item is-mate-item" data-id="${m.id}" feature-id="${m.id}" feature-type="mate"><span>${m.name_}</span></div>`))])};
+const redraw=()=>{drawList();changed.fire()};
+const menu=(items,run)=>{const m=el('<div id="menu"></div>');for(const t of items){const i=el(`<div class="context-menu-item">${t}</div>`);i.onclick=()=>{m.remove();run(t)};m.append(i)}$('#pop').replaceChildren(m)};
+$('#side').oncontextmenu=e=>{e.preventDefault();const id=e.target.closest('[data-id]').dataset.id,n=inst.find(x=>x.id===id);
+  menu(n?['Hide other instances',n.hidden?'Show':'Hide',n.suppressed?'Unsuppress':'Suppress',n.fixed?'Unfix':'Fix','Delete']:['Rename','Delete'],t=>{
+    if(t==='Delete'){inst=inst.filter(x=>x.id!==id);mates=mates.filter(x=>x.id!==id)}else if(/hide|show/i.test(t))n.hidden=!n.hidden;else if(/suppress/i.test(t))n.suppressed=!n.suppressed;else n.fixed=!n.fixed;redraw()})};
+// ---- insert dialog ----
+const insert=()=>{let count=0;const d=el(`<div id="assembly-insert-dialog"><span class="ns-dialog-title">Insert parts and assemblies</span><div class="ns-dialog-button-ok disabled"></div><div class="ns-dialog-button-cancel"></div><div class="rows"></div></div>`);
+  $('#pop').replaceChildren(d);d.querySelector('.ns-dialog-button-cancel').onclick=()=>d.remove();d.querySelector('.ns-dialog-button-ok').onclick=()=>count&&d.remove();
+  setTimeout(()=>{for(const [n,p] of [['Part 1','JHD'],['Part 2','JLD'],['Twin','JT1'],['Twin','JT2'],['Needs setup',null]]){const r=el(`<div class="select-item-dialog-item-row child-item-container"><div class="select-item-dialog-item-name"> ${n} </div></div>`);
+    r.onclick=()=>{if(!p)return;count++;d.querySelector('.ns-dialog-button-ok').classList.remove('disabled');const id='I'+seq++;inst.push(mk(id,`${n} <${inst.filter(x=>x.part===p).length+1}>`,p,[0,0,0]));redraw()};d.querySelector('.rows').append(r)}},400)};
+// ---- mate dialog ----
+const P=(id,name,type,more={})=>({parameterId:id,parameterName:name,getMessageName:()=>'bsedit.GBTParameterSpec'+type,...more});
+const SPEC={gbtSpec:{featureType:'mate',parameters:[P('mateType','Mate type','Enum',{options:['FASTENED','REVOLUTE'],optionNames:['Fastened','Revolute'],defaultValue:{value:'FASTENED',getMessageName:()=>'bsedit.GBTMParameterEnum'}}),
+  P('mateConnectorsQuery','Mate connectors','Query',{maxNumberOfPicks:2}),P('limitZMax','Z max','Quantity',{ranges:[{units:'meter',minValue:-1e5,maxValue:1e5,defaultValue:0}]})]},getDisplayName:()=>'Mate',isFromStandardLibrary:()=>true,getNamespace:()=>''};
+let draft=null;
+const mate=()=>{draft={type:'FASTENED',picks:[]};const old=inst.map(n=>[n,n.at]);
+  const d=el(`<div class="feature-dialog-main" feature-type="mate"><span class="ns-dialog-title has-regen-error" data-bs-original-title="Mate needs two mate connectors.">Fastened 1</span><div data-automation="ok-button"></div><div data-automation="cancel-button"></div>
+   <div class="os-parameter-list-item" data-parameter-id="mateType"><osx-select>Fastened</osx-select></div>
+   <div class="os-parameter-list-item" data-parameter-id="mateConnectorsQuery"><div class="os-param-query-list os-param-query-list-focus"><span class="os-param-query-list-label">Mate connectors</span></div></div>
+   <div class="os-parameter-list-item" data-parameter-id="limitZMax"><input class="os-param-number"></div></div>`);
+  d.querySelector('osx-select').onclick=()=>{const r=el('<div id="opts"></div>');d.querySelector('.os-param-query-list').classList.remove('os-param-query-list-focus');for(const [v,l] of [['FASTENED','Fastened'],['REVOLUTE','Revolute']]){const o=el(`<div role="option">${l}</div>`);o.onclick=()=>{draft.type=v;d.querySelector('osx-select').textContent=l;r.remove()};r.append(o)}d.append(r)};
+  d.querySelector('.os-param-query-list').onclick=e=>e.currentTarget.classList.add('os-param-query-list-focus');
+  const shut=()=>{d.remove();draft=null};
+  d.querySelector('[data-automation=cancel-button]').onclick=()=>{old.forEach(([n,at])=>n.at=at);shut();redraw()};
+  d.querySelector('[data-automation=ok-button]').onclick=()=>{const id='M'+seq++,c=draft.picks.map((p,i)=>({id:id+i,treeNode:{occurrences:[p.occurrence.path]}}));
+    mates.push({id,name_:(draft.type==='FASTENED'?'Fastened ':'Revolute ')+mates.length,hasRegenError:0,children:c,treeNode:{mateType:draft.type,mateConnectors:c.map(x=>x.id)}});shut();redraw()};
+  $('#pop').replaceChildren(d)};
+const controller={onInferenceSelected(s){const d=$('.feature-dialog-main');if(!d.querySelector('.os-param-query-list-focus')||s.deterministicId==='JLH')return;
+  setTimeout(()=>{draft.picks.push(s);d.querySelector('.os-param-query-list').append(el(`<div class="os-param-selection-list-entry">Mate connector of ${s.occurrence.path}</div>`));
+    if(draft.picks.length===2){const t=d.querySelector('.ns-dialog-title');if(mock.failMates)t.dataset.bsOriginalTitle='Mate is overdefined.';else{t.classList.remove('has-regen-error');inst.find(n=>n.id===draft.picks[0].occurrence.path).at=[.05,0,.03]}changed.fire()}},120)}};
+// ---- Feature Studio ----
+let committed='FeatureScript 3149;\nimport(path : "onshape/std/common.fs", version : "3149.0");\n\nexport const boss = 1;\n',notices=[],pane=false,timer;
+const drawNotices=()=>{$('#notices')?.remove();if(!pane||open!=='f1')return;const n=el('<div id="notices"></div>');for(const x of notices)n.append(el(`<table class="feature-script-notice-table"><tbody><tr class="notice-location-row"><td><div class="ace_gutter-cell fs-notice-warning"></div></td><td><div class="notice-location-message">${x.text}</div></td></tr>
+  <tr class="notice-location-row"><td><span class="notice-location-line-number">${x.line}</span>:<span class="notice-location-column-number">9</span></td><td><div class="notice-location-message">${x.tab}</div></td></tr></tbody></table>`));document.body.append(n)};
+const studioTab=()=>{const e=el('<div class="ace_editor"><textarea></textarea></div>'),t=e.firstChild;t.value=committed;
+  const fix=()=>{if(mock.mangle&&/addme/.test(t.value))t.value+=')'};
+  t.oninput=()=>{fix();$('[command-id=COMMIT_FEATURE_STUDIO]').classList.toggle('disabled',t.value===committed);clearTimeout(timer);timer=setTimeout(()=>{const l=t.value.split('\n').findIndex(x=>/oops/.test(x));notices=[{text:'An older message',line:3,tab:'Part Studio 1'},...l<0?[]:[{text:'Function oops not found',line:l+1,tab:'Feature Studio 1'}]];drawNotices()},mock.compileMs)};
+  e.env={editor:{getValue:()=>t.value,getReadOnly:()=>false,focus:()=>t.focus()}};return e};
+// ---- tabs ----
+const draw=()=>{document.title='Doc A | '+TABS.find(t=>t.id===open).name;$('.ace_editor')?.remove();
+  $('#bar').replaceChildren(...open==='a1'?[el('<div class="tool" command-id="insertPartOrAssembly">Insert</div>'),el('<div class="tool" command-id="mate">Mate</div>')]:open==='f1'?[el('<div class="tool disabled" command-id="COMMIT_FEATURE_STUDIO">Commit</div>'),el('<div class="notice-pane-toggle-button">N</div>')]:[]);
+  if(open==='f1')document.body.append(studioTab());
+  $('#tabs').replaceChildren(...TABS.map(t=>el(`<tab-list-item class="os-tab-bar-tab ${t.id===open?'active':''}" data-id="${t.id}" data-icon-src="${t.icon}"><span class="os-tab-name">${t.name}</span></tab-list-item>`)));drawNotices();redraw()};
+$('#bar').onclick=e=>{const c=e.target.getAttribute('command-id');if(c==='insertPartOrAssembly')insert();else if(c==='mate')mate();else if(c==='COMMIT_FEATURE_STUDIO'){committed=$('.ace_editor textarea').value;e.target.classList.add('disabled');changed.fire()}else{pane=!pane;drawNotices()}};
+$('#tabs').onclick=e=>{const t=e.target.closest('[data-id]');if(!t||t.dataset.id===open||e.target.matches('input'))return;setTimeout(()=>{open=t.dataset.id;history.pushState(0,'',location.pathname.replace(/[^/]+$/,open));draw()},150)};
+$('#tabs').oncontextmenu=e=>{e.preventDefault();const t=TABS.find(x=>x.id===e.target.closest('[data-id]').dataset.id);menu(['Delete','Rename','Duplicate'],a=>{
+  if(a==='Duplicate'){TABS.push({id:'t'+seq++,name:t.name+' - Copy',icon:t.icon});draw()}
+  if(a==='Rename'){const s=$(`#tabs [data-id="${t.id}"] .os-tab-name`),i=el('<input>');i.value=t.name;s.replaceWith(i);i.focus();i.onkeydown=k=>{if(k.key==='Enter'){t.name=i.value;draw()}}}})};
+document.body.append(el('<div class="is-button" style="position:absolute;right:0;top:300px" data-automation="content-pane-toggle-Extension-abc123" data-bs-original-title="Part Inserter">P</div>'));
+window.btTs={selectionMgr:{getAllSelectionLists:()=>[list],getElementModelForUsage:()=>open==='a1'?assembly:other},
+  selection:{createSelectionFromDeterministicId:(id,o)=>{const m=META[id];if(!m||open==='a1'&&!o)return null;return{selectionId:id,isFace:()=>true,[m.kind]:()=>true,getPlanarNormal:()=>[0,0,m.z?1:-1]}}},
+  elements:{featureSpecs:{FeatureSpecManager:{getSingleton:()=>({getFeatureSpecSetForCurrentElement:()=>({getSpecs:()=>[SPEC]})})}}},
+  injector:{FeatureScriptNoticeService:{getIsNoticePaneOpen:()=>pane},ElementService:{getCurrentElementCollection:()=>TABS.map(t=>({attributes:{elementId:t.id,name:t.name},viewer:t.id==='p1'?viewer:undefined})),
+    getDocumentController:()=>({getActiveMateListController:()=>({getActiveFeatureController:()=>({implicitMateConnectorController:controller})})})}}};
+draw();
+</script>

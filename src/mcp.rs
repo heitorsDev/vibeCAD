@@ -142,7 +142,8 @@ fn capabilities(s: &Value) -> Value {
     };
     json!({
         "reading": reads,
-        "not_built_yet": ["reading or editing assemblies", "writing FeatureScript", "sidebar apps", "drawing in sketches", "creating or organising documents and tabs"],
+        "built_but_off_until_checked_in_real_onshape": crate::tools::pending(),
+        "not_built_yet": ["sidebar apps", "drawing in sketches", "creating, moving or deleting tabs", "versions and documents"],
         "advice": "For anything not built yet, tell the user the manual step in Onshape instead of guessing.",
     })
 }

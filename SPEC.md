@@ -14,6 +14,7 @@ Let an agent (Claude Code, Claude Desktop, Codex) work in Onshape alongside a pe
 |---|---|
 | **Tested** | Done end to end in `throwaway` |
 | **Seen** | The data or command exists in the page, but was not exercised |
+| **Built, off** | The tool is written and passes on a mock page. Agents cannot see or call it until it has run in real Onshape |
 | **Open** | Not verified. Must be proven before the tool is enabled |
 
 ## 2. Architecture
@@ -61,7 +62,7 @@ You ──► Chromium app window (dedicated profile) ── Onshape
 
 ### Access rules
 
-1. Internal state is **read-only**, with one exception: the UI selection list may be set.
+1. Internal state is **read-only**, with two exceptions, both inputs that a click would otherwise give: the UI selection list, and the point chosen for a mate in its open dialog.
 2. Edits go through Onshape's own dialogs, shortcuts and code editor, so Onshape validates them.
 3. No direct calls to internal endpoints or the modelling connection.
 4. Never read cookies, tokens or account data.
@@ -271,7 +272,7 @@ Drawn points need a 3D-to-screen conversion. The first attempt was about 5 px of
 | Need | Approach | Status |
 |---|---|---|
 | Use a custom feature | `add_feature`, from its live definition | Tested with a new feature |
-| Write or change code | Feature Studio editor | Tested |
+| Write or change code | Feature Studio editor | Tested by hand |
 | Compiler errors | Notices panel, with line and column | Tested |
 | Commit | Commit button | Tested |
 | Add from another document | "Add custom features" dialog | Seen |
@@ -287,14 +288,16 @@ Sprocket, Assembly mirror, Auto Layout, Belt Gen, Chain Gen, Pocket, Spring, C2C
 
 | Need | Types or command | Status |
 |---|---|---|
-| Insert parts | Insert dialog | Tested; needs retry on poor connection |
+| Read instances, positions and mates | `get_assembly` | Built, off. Positions of several copies of one part are reported as unknown |
+| Insert parts | Insert dialog | `insert_instance`: Built, off. Parts of this document without a configuration |
 | Insert from other documents, standard content | Same dialog | Seen |
-| Mates (fastened and other types) | `mate` | Fastened Tested, using clicks |
-| Mate inputs chosen by reference | Selection by ID plus instance path | Open |
+| Mates (fastened and other types) | `mate` | `add_mate`: Built, off. Fastened Tested, using clicks |
+| Mate inputs chosen by reference | Point given to the open mate dialog | Tested by hand with face centres. Other points Open, and refused |
 | Offsets and limits | `mate` parameters | Seen |
 | Other mates | `geometryMate` `widthMate` `mateGroup` `mateRelation` `mateConnector` | Seen |
 | Repeated parts | `pattern` `replicate` `assemblyMirror` `derivedAssemblyMirror` | Seen |
-| Replace, fix, suppress, hide, subassemblies | `replace`, tree commands | Seen |
+| Fix, suppress, hide, delete | Instance menu | `organize_instances`: Built, off. "Unfix", "Unsuppress" and "Show" were not seen in the menu |
+| Replace, subassemblies | `replace`, tree commands | Seen |
 | Move a part freely | Drag handles | Open |
 | Check interference | `CHECK_INTERFERENCES` | Seen |
 | Edit a part in context | In-context commands | Open |

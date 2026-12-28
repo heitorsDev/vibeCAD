@@ -18,14 +18,16 @@ cargo build --release && python3 tests/mock_e2e.py   # real headless Chromium, m
 python3 tests/gate_e2e.py                            # approvals and undo
 python3 tests/session_e2e.py                         # sign-in survives restarts
 python3 tests/terminal_e2e.py                        # terminal, inline box and style, with a fake agent (add a folder for screenshots)
+python3 tests/tools_e2e.py                           # assembly, FeatureScript and tab tools, on a mock of Onshape
 ```
 
 `./install.sh` installs the binary, launcher entry and Claude Code plugin. A running window keeps the old version until it is reopened.
 
 ## Rules
 
-- Only `src/adapter.js` (read-only context), `src/page.js` (tools) and `src/look.js` (colours and layout) may know Onshape's internals.
+- Only `src/adapter.js` (read-only context), `src/page.js` with `src/page_*.js` (tools) and `src/look.js` (colours and layout) may know Onshape's internals.
 - Never open visible windows for tests, and never raise the window: it takes the user's focus and pointer. Use `ONSHAPE_BRIDGE_HEADLESS=1`.
+- New tools start with `"pending": true` in `src/tools.json`, which keeps them from agents. Remove it only after the tool has run in real Onshape.
 - Never guess: anything the bridge cannot read is reported as unknown.
 - Never read cookies, tokens or sign-in pages.
 - Test live changes only in the Onshape document `throwaway`.
