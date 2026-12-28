@@ -1,6 +1,5 @@
   // ---- changing features through Onshape's own functions (part of page.js) ----
-  // Nothing here clicks or types. Sketches use the first part too. "Not run live" marks functions that were
-  // only read in Onshape's page script (client 1.225).
+  // Nothing here clicks or types. Sketches use the first part too. Run in real Onshape, client 1.225.
   const command = (name, ...args) => {
     const id = btTs.commands?.[name] ?? stop("BRIDGE_ERROR", `Onshape no longer has the command ${name}`);
     btTs.getCommandDispatcher().trigger(id, ...args);
@@ -37,7 +36,7 @@
     if (kind === "quantity") mine.setQuantityExpression(v);
     else if (kind === "choice") mine.setEnumValue(v); // an unknown option is ignored without an error, hence the check below
     else if (kind === "boolean") { mine.setBooleanValue(v); mine.confirmEditing(); }
-    else if (kind === "text") mine.setStringValue(v); // Not run live.
+    else if (kind === "text") mine.setStringValue(v);
     else if (kind === "geometry") {
       const before = JSON.stringify(raw(now() ?? {}));
       c.setSelectionFocusToParameter(mine);
@@ -108,7 +107,7 @@
     const n = id && findFeature(id), list = features();
     selectionList().reset([]);
     if (action === "delete") list.onNodeDelete([n]);
-    else if (action === "suppress" || action === "unsuppress") list.onNodeSuppress([n.getNodeId()], action === "suppress"); // Not run live.
-    else list.contextMenuRollbackBarReorder(action === "roll_to_here" ? n : null); // Not run live.
+    else if (action === "suppress" || action === "unsuppress") list.onNodeSuppress([n.getNodeId()], action === "suppress");
+    else list.contextMenuRollbackBarReorder(action === "roll_to_here" ? n : null);
   };
 

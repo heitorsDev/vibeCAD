@@ -243,7 +243,7 @@ Edits accept `preview: true`: vibeCAD sets the values in the open feature, repor
 5. Wait for the rebuild. On an error, read it and cancel or undo the change.
 6. Re-read, compare and log.
 
-**What works this way.** `edit_sketch`, `edit_feature`, `add_feature`, `organize_features` and undo. Opening, creating, setting numbers, options, checkboxes and geometry, accepting, cancelling, renaming and deleting were **run in real Onshape** one call at a time. Not run there yet: `edit_feature`, `add_feature` and `organize_features` as whole tools in this form, text values, custom features, suppressing, and the rollback bar. Statuses below that say "Tested" for a feature type mean an earlier version that worked the dialogs.
+**What works this way.** `edit_sketch`, `edit_feature`, `add_feature`, `organize_features` and undo. All were **run in real Onshape** as whole tools on 2026-12-28 (client 1.225), with no click or key sent: numbers, options, checkboxes, text and geometry, preview, cancel, failed changes, custom features, suppress, rename, rollback, and both vibeCAD's undo and Onshape's own. Onshape often announces no change after such an edit, so vibeCAD raises the revision itself. An edit takes about 2 to 10 seconds, mostly waiting for confirmation.
 
 **Still to convert.** `render_view` turns the view with keys, and the assembly, FeatureScript and tab tools that change something click and type. That code is kept apart in `page_ui.js`. When it is all replaced, the code that sends input is deleted.
 
