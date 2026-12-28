@@ -88,6 +88,7 @@ try:
     listed = {t["name"] for t in out[1]["result"]["tools"]}; assert "edit_feature" in listed and "add_mate" not in listed, listed
     r = json.loads(run("tool", "add_mate", "{}").stdout); assert r["error"]["code"] == "UNSUPPORTED" and "not been checked" in r["error"]["message"], r; ok("tools not checked in real Onshape are off")
     run("share", "off"); assert not state()["available"] and run("context").stdout == ""; run("share", "on"); ok("sharing off hides everything")
+    until(lambda s: s.get("available"), "on again"); time.sleep(0.5)  # the switch acts on what it shows, so let it redraw
     run("test-press", "30", "17"); until(lambda s: "turned the bridge off" in s.get("reason", ""), "switch turns it off"); assert run("context").stdout == ""; ok("header switch turns the bridge off")
     assert os.path.exists(tmp.name + "/off"); ok("off is remembered")
     n = len(commands); tell("reload"); until(lambda s: len(commands) > n, "reloaded while off"); time.sleep(1.5)
