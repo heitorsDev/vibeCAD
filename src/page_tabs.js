@@ -60,9 +60,7 @@
   edits.write_featurescript = async (a) => {
     const { ed, now, next } = plans.write_featurescript(a), tab = place().tab;
     const put = async (text) => {
-      ed.focus();
-      await press("a", 2);
-      await input({ k: "text", text });
+      await act.setCode(ed, text);
       return !!(await until(() => ed.getValue() === text, 3000));
     };
     let settledCode = false; // the editor holds what we last told the agent it holds
@@ -73,7 +71,7 @@
     };
     const opened = !paneOpen();
     if (opened) {
-      await click([...document.querySelectorAll(".notice-pane-toggle-button")].find(visible), { what: "FeatureScript notices" });
+      await act.toggleNotices();
       if (!(await until(paneOpen, 2000))) stop("BRIDGE_ERROR", "The notices pane did not open, so errors could not be read. Nothing was changed.");
     }
     // Onshape gives no sign that checking has finished. Messages took about 0.8 s, so wait until they
@@ -96,7 +94,7 @@
       if (a.preview) return { applied: false, notices, message: await restore() };
       if (blocking.length && a.commit_with_notices !== true) stop("REGEN_ERROR", `Onshape reports ${blocking.length} problem(s), so it was not committed. ${await restore()}`, { notices });
       settledCode = true;
-      await click(commitButton(), { what: "Commit" });
+      await act.commitCode();
       if (!(await until(() => uncommitted() === false, 10000))) stop("BRIDGE_ERROR", "Onshape did not commit the code. It is still in the editor.");
       await settled(); // so the revision we return includes the commit
       if (ed.getValue() !== next) stop("BRIDGE_ERROR", "The committed code differs from what was asked. Read it again.");
@@ -106,7 +104,7 @@
       if (!settledCode) e.message += ` ${await restore().catch(() => "The old code may not be back. Ask the user to look at the editor.")}`;
       throw e;
     } finally {
-      if (opened && paneOpen()) await click([...document.querySelectorAll(".notice-pane-toggle-button")].find(visible), { what: "FeatureScript notices" }).catch(() => {});
+      if (opened && paneOpen()) await act.toggleNotices().catch(() => {});
     }
   };
 
@@ -120,13 +118,12 @@
     if (found.length > 1) stop("AMBIGUOUS", `${found.length} tabs are named "${ref}". Use an ID.`, { candidates: found });
     return found[0];
   }
-  const tabElement = (id) => document.querySelector(`.os-tab-bar-tab[data-id="${CSS.escape(id)}"]`);
   read.list_tabs = () => ({ document: place().document, tabs: tabs(), note: "Tabs inside a closed folder are not listed." });
   read.open_tab = async ({ tab }) => {
     const t = findTab(tab);
     if (t.open) return { opened: t, already: true };
     if (dialog() || visible(document.querySelector(".ns-dialog-title"))) stop("USER_BUSY", "A dialog is open in Onshape. Ask the user to finish or close it.");
-    await click(tabElement(t.id), { what: t.name });
+    await act.openTab(t);
     if (!(await until(() => location.pathname.endsWith(`/e/${t.id}`) && findTab(t.id).open && kindOfTab(), 12000))) stop("BRIDGE_ERROR", `${t.name} did not finish opening. Try reading it again.`);
     return { opened: findTab(t.id), note: "Read again before editing: the revision has changed." };
   };
@@ -141,18 +138,13 @@
   edits.manage_tab = async (a) => {
     const { t } = plans.manage_tab(a), before = new Set(tabs().map((x) => x.id));
     if (a.preview) stop("UNSUPPORTED", "This action has no preview");
-    await click(tabElement(t.id), { button: "right", what: t.name });
-    await choose(a.action === "rename" ? "Rename" : "Duplicate");
+    if (a.action === "rename") await act.renameTab(t, a.name);
+    else await act.duplicateTab(t);
     if (a.action === "duplicate") {
       const added = await until(() => { const n = tabs().filter((x) => !before.has(x.id)); return n.length ? n : null; }, 15000);
       if (added?.length !== 1) stop("BRIDGE_ERROR", "The copy did not appear as one new tab. Is a dialog open?");
       return { applied: true, tab: added[0], undo_note: "The bridge cannot delete tabs. The user can, from the tab's menu." };
     }
-    const box = await until(() => { const e = document.activeElement; return e?.matches("input, textarea, [contenteditable=true]") && tabElement(t.id).contains(e) ? e : null; }, 2500);
-    if (!box) { await press("Escape"); stop("BRIDGE_ERROR", "The tab name could not be edited"); }
-    await press("a", 2);
-    await input({ k: "text", text: a.name });
-    await press("Enter");
     if (!(await until(() => findTab(t.id).name === a.name, 5000))) stop("BRIDGE_ERROR", "Onshape did not store the new name");
     return { applied: true, tab: findTab(t.id), undo: { tool: "manage_tab", args: { action: "rename", tab: t.id, name: t.name } } };
   };

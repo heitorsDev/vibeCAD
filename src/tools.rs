@@ -476,6 +476,18 @@ mod tests {
         }
     }
 
+    /// Context, not buttons: only the file that is being phased out may work Onshape's interface.
+    #[test]
+    fn tools_do_not_click_or_type() {
+        let calls = ["press(", "click(", "input(", "choose(", "menu(", "dispatchEvent", "execCommand", "__osbInput", ".focus("];
+        for (file, text) in [("page.js", include_str!("page.js")), ("page_assembly.js", include_str!("page_assembly.js")), ("page_tabs.js", include_str!("page_tabs.js"))] {
+            for (n, line) in text.lines().enumerate() {
+                let code = line.split(" // ").next().unwrap();
+                assert!(calls.iter().all(|c| !code.contains(c)), "{file}:{} works the interface: {}", n + 1, line.trim());
+            }
+        }
+    }
+
     #[test]
     fn unchecked_tools_are_hidden() {
         let shown = definitions();
