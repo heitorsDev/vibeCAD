@@ -1,7 +1,9 @@
 mod browser;
 mod context;
+mod copilot;
 mod daemon;
 mod gate;
+mod harness;
 mod mcp;
 mod tools;
 

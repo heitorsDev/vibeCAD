@@ -31,7 +31,10 @@
 
   const activity = make("button", { type: "button", textContent: "Activity" });
   onClick(activity, () => { open = !open; draw(); });
-  const bar = make("div", { className: "bar" }, toggle, label, detail, read, activity, documents, reload);
+  // copilot.js puts its buttons here and listens for state changes.
+  const slot = make("span", { className: "slot" });
+  window.__osbSlot = slot;
+  const bar = make("div", { className: "bar" }, toggle, label, detail, read, slot, activity, documents, reload);
   const card = make("div", { className: "panel card", hidden: true }), panel = make("div", { className: "panel", hidden: true });
   let open = false, cardId = null, panelText = "";
   const send = (msg) => control(JSON.stringify(msg));
@@ -92,7 +95,7 @@
     input{box-sizing:border-box;width:100%;margin-bottom:10px;padding:6px 8px;font:inherit;color:inherit;background:#0f1115;border:1px solid #3a3f49;border-radius:6px}
     .main{background:#2f6fde;border-color:#2f6fde} .main:hover{background:#3d7cea}
     .detail{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.4;color:#aeb4be}
-    .read{color:#aeb4be;white-space:nowrap}
+    .slot{display:flex;gap:10px} .read{color:#aeb4be;white-space:nowrap}
     button{font:inherit;color:inherit;background:#262a32;border:1px solid #3a3f49;border-radius:6px;padding:5px 10px;cursor:pointer}
     button:hover{background:#323742} button:focus-visible{outline:2px solid #7ab7ff;outline-offset:1px}
     .switch{flex:none;width:38px;height:20px;padding:0;border-radius:10px;position:relative;background:#4a4f5a}
@@ -133,7 +136,7 @@
     const r = b?.getBoundingClientRect();
     return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
   };
-  window.__osbHeader = (next) => { state = next; draw(); };
+  window.__osbHeader = (next) => { state = next; draw(); window.__osbCopilotState?.(next); };
 
   // A network change cancels Onshape's scripts and leaves a white page. Retry, at most 5 times in 2 minutes.
   window.addEventListener("error", (e) => {

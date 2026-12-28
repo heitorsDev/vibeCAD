@@ -34,8 +34,27 @@ You ──► Chromium app window (dedicated profile) ── Onshape
 - **Page adapter:** a small injected script. It is the only code that knows Onshape's internals.
 - **Daemon:** owns state, edits, verification and the change log. All agents share it, and edits run one at a time.
 - **Header (built):** a bar above Onshape with the on/off switch, what agents can see, when an agent last read it, Documents and Reload. Off stops all reading and is remembered between runs. It runs isolated from Onshape's scripts, and only real clicks count. If a network change leaves a white page, it reloads automatically, up to 5 times in 2 minutes.
-- **Side panel (later):** selection chips, sharing toggle, change log, "spawn agent" button.
+- **Side copilot (built):** a chat panel on the right that runs Claude Code or Codex, and a box to ask about the selection in place. See "Side copilot" below.
+- **Rest of the side panel (later):** selection chips, change log, settings.
 - **Plugin:** a Claude Code plugin with the MCP connection, prompt hook and skill, installed at user scope.
+
+### Side copilot
+
+`src/copilot.rs` owns the conversation and the process, `src/harness.rs` has one adapter per harness, and `src/copilot.js` only draws. Only one turn runs at a time. The conversation survives reloads and tab changes, and ends when the bridge closes.
+
+- **Panel:** the "Agent" button opens it. It narrows Onshape's two fixed containers instead of covering them.
+- **In place:** `Ctrl+I`, or "Ask" in the header when something is selected, opens a small box near the pointer. The daemon captures the selection when the box opens and sends that capture, with each item's ID, whatever is selected later. `Ctrl+I` is in neither Onshape's published shortcut list nor Chromium's on Linux, and it is ignored while you type in an Onshape field.
+- **Context:** each message shows exactly what was sent with it. With the bridge off, nothing is.
+- **Limits:** the agent gets the bridge's MCP tools and nothing else, and runs in an empty folder without your hooks, plugins, project files or other MCP servers. It uses your existing sign-in, which the bridge never reads. If a harness reports or uses any other tool, it is killed and blocked until the bridge restarts.
+- **Who can start it:** only trusted clicks and keys in the header's isolated world. There is no socket command, MCP tool or page function for it.
+- **Ending:** Stop ends the harness and its children, by force after 2 seconds. Closing or killing the bridge ends it too.
+
+| Harness | How it is limited | Left over |
+|---|---|---|
+| Claude Code | `--tools ""`, `--strict-mcp-config`, `--setting-sources ""`, `--permission-mode dontAsk`, `--permission-prompts none`, allow rule for the bridge's server only | Nothing |
+| Codex | `--ignore-user-config`, `--ignore-rules`, every feature switch off, `--sandbox read-only`, approvals `never`, web search off, `--strict-config` | Its file edit tool has no switch, but the sandbox refuses every write. Its planning tool and JavaScript runner have no file or network access |
+
+Codex sends each message whole, so its text appears one message at a time. It also refuses bridge tools not marked read-only until `default_tools_approval_mode` is set for the bridge's server: decide this once the permission gate is connected.
 
 ### Access rules
 
