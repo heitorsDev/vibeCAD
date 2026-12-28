@@ -29,12 +29,16 @@
   onClick(documents, () => { location.href = "/documents"; });
   onClick(reload, () => location.reload());
 
-  const bar = make("div", { className: "bar" }, toggle, label, detail, read, documents, reload);
+  // copilot.js puts its buttons here and listens for state changes.
+  const slot = make("span", { className: "slot" });
+  window.__osbSlot = slot;
+
+  const bar = make("div", { className: "bar" }, toggle, label, detail, read, slot, documents, reload);
   const css = make("style", { textContent: `
     .bar{box-sizing:border-box;height:${HEIGHT}px;display:flex;align-items:center;gap:10px;padding:0 12px;
       background:#16181d;color:#e8eaed;border-bottom:1px solid #30343c;font:13px/1 system-ui,sans-serif;user-select:none}
     .detail{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.4;color:#aeb4be}
-    .read{color:#aeb4be;white-space:nowrap}
+    .slot{display:flex;gap:10px} .read{color:#aeb4be;white-space:nowrap}
     button{font:inherit;color:inherit;background:#262a32;border:1px solid #3a3f49;border-radius:6px;padding:5px 10px;cursor:pointer}
     button:hover{background:#323742} button:focus-visible{outline:2px solid #7ab7ff;outline-offset:1px}
     .switch{flex:none;width:38px;height:20px;padding:0;border-radius:10px;position:relative;background:#4a4f5a}
@@ -68,7 +72,7 @@
     read.textContent = on ? (state.read_at ? `Agent read ${ago(state.read_at)}` : "Not read by an agent yet") : "";
   }
 
-  window.__osbHeader = (next) => { state = next; draw(); };
+  window.__osbHeader = (next) => { state = next; draw(); window.__osbCopilotState?.(next); };
 
   // A network change cancels Onshape's scripts and leaves a white page. Retry, at most 5 times in 2 minutes.
   window.addEventListener("error", (e) => {

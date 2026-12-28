@@ -1,5 +1,6 @@
 //! Holds the latest state of each Onshape page and answers local clients.
 use crate::browser::{self, Pipe};
+use crate::copilot::Copilot;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
@@ -12,6 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const ADAPTER: &str = include_str!("adapter.js");
 const HEADER: &str = include_str!("header.js");
+const COPILOT: &str = include_str!("copilot.js");
 const BINDING: &str = "__osbSend";
 const CONTROL: &str = "__osbControl";
 /// Isolated script world of the header; page scripts cannot use CONTROL.
@@ -92,6 +94,7 @@ fn update_headers(st: &State, pipe: &Pipe) {
     for (session, context) in &st.headers {
         let report = st.pages.get(session).map(|(v, _)| v);
         let info = json!({ "sharing": st.sharing, "read_at": st.read_at,
+            "selected": report.map(|v| v["selection"]["total"].clone()),
             "detail": report.and_then(crate::context::headline).unwrap_or("Open a document to share it".into()) });
         pipe.send(Some(session), "Runtime.evaluate",
             json!({ "contextId": context, "expression": format!("__osbHeader({info})") }));
@@ -156,20 +159,24 @@ pub fn start(url: Option<&str>) -> Result<(), String> {
         }
     });
 
+    let runtime = socket.ancestors().nth(2).unwrap().to_path_buf();
+    let copilot = Copilot::new(pipe.clone(), runtime, profile.parent().unwrap().to_path_buf(), HEADER_WORLD);
     let hosts_json = json!(hosts).to_string();
-    let scripts = [ADAPTER, HEADER].map(|s| s.replace("__OSB_HOSTS__", &hosts_json));
+    let scripts = [ADAPTER, HEADER, COPILOT].map(|s| s.replace("__OSB_HOSTS__", &hosts_json));
     pipe.send(None, "Target.setDiscoverTargets", json!({ "discover": true }));
     for msg in messages {
         if !pipe.resolve(&msg) {
-            handle(&msg, &state, &pipe, &scripts, &hosts);
+            copilot.browser_event(&msg);
+            handle(&msg, &state, &pipe, &scripts, &hosts, &copilot);
         }
     }
+    copilot.shutdown();
     let _ = child.wait();
     let _ = fs::remove_file(&socket);
     Ok(())
 }
 
-fn handle(msg: &Value, state: &Mutex<State>, pipe: &Pipe, scripts: &[String; 2], hosts: &[String]) {
+fn handle(msg: &Value, state: &Mutex<State>, pipe: &Pipe, scripts: &[String; 3], hosts: &[String], copilot: &Arc<Copilot>) {
     let p = &msg["params"];
     let text = |v: &Value| v.as_str().unwrap_or("").to_string();
     match msg["method"].as_str() {
@@ -201,10 +208,12 @@ fn handle(msg: &Value, state: &Mutex<State>, pipe: &Pipe, scripts: &[String; 2],
             pipe.send(s, "Page.enable", json!({}));
             pipe.send(s, "Runtime.addBinding", json!({ "name": BINDING }));
             pipe.send(s, "Runtime.addBinding", json!({ "name": CONTROL, "executionContextName": HEADER_WORLD }));
-            let [adapter, header] = scripts;
+            let [adapter, header, copilot] = scripts;
             pipe.send(s, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": adapter, "runImmediately": true }));
-            pipe.send(s, "Page.addScriptToEvaluateOnNewDocument",
-                json!({ "source": header, "worldName": HEADER_WORLD, "runImmediately": true }));
+            for source in [header, copilot] {
+                pipe.send(s, "Page.addScriptToEvaluateOnNewDocument",
+                    json!({ "source": source, "worldName": HEADER_WORLD, "runImmediately": true }));
+            }
         }
         Some("Runtime.bindingCalled") if p["name"] == BINDING => {
             if let Ok(report) = serde_json::from_str::<Value>(p["payload"].as_str().unwrap_or("")) {
@@ -242,6 +251,15 @@ fn handle(msg: &Value, state: &Mutex<State>, pipe: &Pipe, scripts: &[String; 2],
                     if let Err(e) = set_sharing(&mut st, pipe, c == "share_on") {
                         eprintln!("{e}");
                     }
+                }
+                Some(c) if c.starts_with('{') => {
+                    let mut now = current(&st);
+                    now["sharing"] = json!(st.sharing);
+                    let context = p["executionContextId"].as_i64().unwrap_or(0);
+                    if copilot.control(&text(&msg["sessionId"]), context, c, &now) {
+                        st.read_at = Some(now_ms());
+                    }
+                    update_headers(&st, pipe);
                 }
                 _ => {}
             }
@@ -310,6 +328,19 @@ fn dev_eval(script: &str, state: &Mutex<State>, pipe: &Pipe) -> Value {
     }
 }
 
+/// Lets the end-to-end test press real keys and see the window. Only with the mock page.
+fn test_cdp(call: &str, state: &Mutex<State>, pipe: &Pipe) -> Value {
+    if std::env::var_os("ONSHAPE_BRIDGE_TEST_HOST").is_none() {
+        return json!({ "error": "unknown command" });
+    }
+    let call: Value = serde_json::from_str(call).unwrap_or_default();
+    let session = state.lock().unwrap().headers.keys().next().cloned();
+    match pipe.call(session.as_deref(), call["method"].as_str().unwrap_or(""), call["params"].clone(), Duration::from_secs(10)) {
+        Ok(v) => json!({ "result": v }),
+        Err(e) => json!({ "error": e }),
+    }
+}
+
 fn answer(client: UnixStream, state: &Mutex<State>, pipe: &Pipe) {
     let _ = client.set_read_timeout(Some(Duration::from_secs(1)));
     let mut line = String::new();
@@ -318,6 +349,8 @@ fn answer(client: UnixStream, state: &Mutex<State>, pipe: &Pipe) {
     }
     let reply = if let Some(script) = line.trim().strip_prefix("dev_eval ") {
         dev_eval(script, state, pipe)
+    } else if let Some(call) = line.trim().strip_prefix("test_cdp ") {
+        test_cdp(call, state, pipe)
     } else {
         let mut st = state.lock().unwrap();
         match line.trim() {
