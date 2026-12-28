@@ -1,6 +1,7 @@
 mod browser;
 mod context;
 mod daemon;
+mod folders;
 mod gate;
 mod levels;
 mod mcp;
@@ -17,6 +18,7 @@ const USAGE: &str = "vibecad: live Onshape context for agents
   stop            close the window and vibeCAD
   status          show the current state as JSON
   share on|off    same as the switch in the window: off stops all reading
+  here on|off     add Onshape's state to prompts in this folder and those inside it
   tool NAME JSON  run one tool, with the same permissions as an agent
   mcp             MCP server over stdio (used by agents)
   context         short context for a prompt hook; silent if unavailable";
@@ -41,11 +43,16 @@ fn main() -> ExitCode {
             let line = format!("dev_eval {}", serde_json::json!(script));
             print(daemon::request_within(&line, std::time::Duration::from_secs(55)))
         }
+        ["here"] => folders::change(None),
+        ["here", "on"] => folders::change(Some(true)),
+        ["here", "off"] => folders::change(Some(false)),
         ["mcp"] => mcp::serve(),
         ["context"] => {
             // A prompt hook must never get in the way, so failures stay silent.
-            if let Ok(state) = daemon::request("context") {
-                if let Some(text) = context::for_prompt(&state) {
+            let input = context::hook_input();
+            let here = input["cwd"].as_str().map(Into::into).or_else(|| std::env::current_dir().ok());
+            if folders::active(here.as_deref()) {
+                if let Some(text) = daemon::request("context").ok().and_then(|state| context::for_prompt(&state, &input)) {
                     println!("{text}");
                 }
             }

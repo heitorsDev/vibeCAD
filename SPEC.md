@@ -139,6 +139,8 @@ More: get_context, get_feature, query_geometry
 
 Claude Code gets this from a `UserPromptSubmit` hook. Other clients must call `get_context`.
 
+The hook is installed for all of Claude Code, but only speaks in vibeCAD's own terminal and in folders you chose, including folders inside them. `vibecad here on` or `off` changes the current folder. The list is `~/.config/vibecad/folders`, one path per line. Elsewhere the tools still work, and an agent must call `get_context`.
+
 ### Sources
 
 | Context | Source | Status |

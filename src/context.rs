@@ -4,25 +4,29 @@ use serde_json::{json, Value};
 use std::io::Read;
 use std::path::PathBuf;
 
-/// The hook's input names the session. Nobody may be writing to stdin, so do not wait for long.
-fn session_file() -> Option<PathBuf> {
+/// The hook's input names the session and its folder. Nobody may be writing to stdin, so do not wait for long.
+pub fn hook_input() -> Value {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut text = String::new();
         let _ = std::io::stdin().take(1_000_000).read_to_string(&mut text);
         let _ = tx.send(text);
     });
-    let input = rx.recv_timeout(std::time::Duration::from_millis(400)).ok()?;
-    let id = serde_json::from_str::<Value>(&input).ok()?["session_id"].as_str()?.to_string();
+    let input = rx.recv_timeout(std::time::Duration::from_millis(400)).unwrap_or_default();
+    serde_json::from_str(&input).unwrap_or(Value::Null)
+}
+
+fn session_file(input: &Value) -> Option<PathBuf> {
+    let id = input["session_id"].as_str()?.to_string();
     let safe = !id.is_empty() && id.len() <= 100 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     safe.then_some(crate::daemon::runtime_dir().ok()?.join("seen").join(id))
 }
 
 /// The user's rules for this session: in full once, then one line until something changes.
-pub fn for_prompt(state: &Value) -> Option<String> {
+pub fn for_prompt(state: &Value, input: &Value) -> Option<String> {
     let summary = summary(state)?;
     // Without a session there is no telling what was given before. get_context still brings the rules.
-    let Some(file) = session_file() else { return Some(summary) };
+    let Some(file) = session_file(input) else { return Some(summary) };
     let seen = std::fs::read_to_string(&file).unwrap_or_default();
     let Some((rules, now)) = crate::levels::tell(&state["target"], Some(&seen)) else { return Some(summary) };
     let _ = std::fs::create_dir_all(file.parent()?).and_then(|_| std::fs::write(&file, now));
@@ -30,7 +34,7 @@ pub fn for_prompt(state: &Value) -> Option<String> {
 }
 
 pub fn forget() {
-    if let Some(f) = session_file() {
+    if let Some(f) = session_file(&hook_input()) {
         let _ = std::fs::remove_file(f);
     }
 }
