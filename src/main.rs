@@ -1,6 +1,7 @@
 mod browser;
 mod context;
 mod daemon;
+mod gate;
 mod mcp;
 
 use std::process::ExitCode;

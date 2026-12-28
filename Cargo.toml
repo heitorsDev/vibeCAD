@@ -6,6 +6,7 @@ description = "Live Onshape context for coding agents"
 
 [dependencies]
 libc = "0.2"
+toml = "0.9"
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [profile.release]
