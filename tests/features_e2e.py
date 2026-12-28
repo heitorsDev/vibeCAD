@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Feature edits end to end: real Chromium, the real gate and page code, against a stand-in for Onshape's own feature
 functions. It cannot show that Onshape itself behaves like the stand-in."""
-import http.server, json, os, pathlib, subprocess, sys, tempfile, threading, time
+import http.server, json, os, pathlib, socket, subprocess, sys, tempfile, threading, time
 if len(sys.argv) == 1:  # both halves at once, each with its own window
     halves = [subprocess.Popen([sys.executable, __file__, x]) for x in ("values", "turns")]
     sys.exit(max(abs(h.wait()) for h in halves))
@@ -40,6 +40,36 @@ def tool(tool_name, **a):
         if now != r["revision"]: moved.append((tool_name, code(r), r["revision"], now))
     return r
 def code(r): return (r.get("error") or {}).get("code")
+# ---- a terminal with the keyboard in it ----
+os.mkdir(T + "/claude"); fake = pathlib.Path(T + "/fake"); typed = pathlib.Path(T + "/typed"); typed.touch()
+fake.write_text(f"""#!/usr/bin/env python3
+import os, tty
+tty.setraw(0); os.write(1, b"READY")
+while data := os.read(0, 4096): open({str(typed)!r}, "ab").write(data)
+"""); fake.chmod(0o755)
+env.update(VIBECAD_CLAUDE=str(fake), CLAUDE_CONFIG_DIR=T + "/claude")
+def cdp(method, **params):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(15); s.connect(T + "/run/vibecad/daemon.sock")
+    s.sendall(("test_cdp " + json.dumps({"method": method, "params": params})).encode() + b"\n"); return json.loads(s.makefile().readline())["result"]
+def key(k): [cdp("Input.dispatchKeyEvent", type=t, key=k, code="Key" + k.upper(), windowsVirtualKeyCode=ord(k.upper()), **({"text": k} if t == "keyDown" else {})) for t in ("keyDown", "keyUp")]
+def click_button(text):
+    """Presses a button in vibeCAD's closed panels, which only the debugging pipe can see."""
+    found = []
+    def walk(n):
+        if n.get("localName") == "button" and any(c.get("nodeValue") == text for c in n.get("children", [])): found.append(n["nodeId"])
+        for c in n.get("children", []) + n.get("shadowRoots", []): walk(c)
+    end = time.time() + 8
+    while time.time() < end:
+        found.clear(); walk(cdp("DOM.getDocument", depth=-1, pierce=True)["root"])
+        for n in found:
+            try: q = cdp("DOM.getBoxModel", nodeId=n)["model"]["content"]
+            except KeyError: continue  # not shown
+            for kind in ("mousePressed", "mouseReleased"): cdp("Input.dispatchMouseEvent", type=kind, x=(q[0] + q[4]) / 2, y=(q[1] + q[5]) / 2, button="left", clickCount=1)
+            return
+        time.sleep(0.1)
+    raise SystemExit(f"FAIL: no button {text!r}")
+def keyboard_in_terminal():
+    n = len(typed.read_bytes()); key("k"); time.sleep(0.3); return len(typed.read_bytes()) == n + 1
 daemon = subprocess.Popen([BIN, "start", f"http://127.0.0.1:{srv.server_port}/documents/aaa/w/bbb/e/c1"], env=env)
 try:
     end = time.time() + 15
@@ -102,6 +132,17 @@ try:
             u = edit("undo_change", change_id=done[0]["change_id"]); assert u["ok"], u
         js("mock.quiet=false"); assert now() == "25 mm" and now("note") == "" and len(names()) == 2; ok("of several edits with one revision, only the first runs, even if Onshape announces no change")
 
+        # ---- the keyboard is in the terminal ----
+        holds[0] = False
+        r = edit("edit_feature", answer="Allow for this session", feature="Extrude 1", parameters={"depth": "32 mm"}); assert r["ok"], r
+        r = edit("add_feature", answer="Allow for this session", type="extrude", name="A"); assert r["ok"], r
+        r = edit("organize_features", answer="Allow for this session", action="rename", feature="A", name="B"); assert r["ok"], r
+        press("Agent"); click_button("Claude Code"); time.sleep(1); assert keyboard_in_terminal(), "the terminal has no focus"
+        before = typed.read_bytes()
+        r = edit("edit_feature", answer=None, feature="Extrude 1", parameters={"depth": "33 mm"}); assert r["ok"] and now() == "33 mm", r
+        r = edit("add_feature", answer=None, type="extrude", name="C"); assert r["ok"] and names()[-1] == "C", r
+        r = edit("organize_features", answer=None, action="rename", feature="C", name="D"); assert r["ok"] and names()[-1] == "D", r
+        assert typed.read_bytes() == before and keyboard_in_terminal(); ok("add, edit and organize work while you type in the terminal, and nothing is typed into it")
     assert js("mock.keys.length") == 0 and js("mock.pressed") == 0, "a feature edit sent input"; ok("no feature edit sent a click or a key")
     assert not moved, moved; ok("the revision in each reply is the current one")
 finally:
