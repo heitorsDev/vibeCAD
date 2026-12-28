@@ -16,7 +16,7 @@ env = {**os.environ, "VIBECAD_TEST_HOST": "127.0.0.1", "VIBECAD_HEADLESS": "1", 
 def run(*a, stdin=None, **more): return json.loads(subprocess.run([BIN, *a], env={**env, **more}, input=stdin, capture_output=True, text=True, cwd=T).stdout or "{}")
 def ok(name): print("ok  ", name, flush=True)
 def js(code): return run("dev-eval", stdin=code).get("value")
-def tool(tool_name, **a): return run("tool", tool_name, json.dumps(a))
+def raw_tool(tool_name, **a): return run("tool", tool_name, json.dumps(a))
 def press(label):
     end = time.time() + 8
     while time.time() < end:
@@ -28,6 +28,14 @@ def edit(tool_name, answer="Allow once", **a):
     th = threading.Thread(target=lambda: out.update(tool(tool_name, **a))); th.start()
     if answer: press(answer)
     th.join(40); return out
+holds, moved = [False], []
+def tool(tool_name, **a):
+    r = raw_tool(tool_name, **a)
+    # Nobody touches the page between calls, so the revision in a reply must still be right a moment later.
+    if holds[0] and "revision" in r:
+        time.sleep(0.7); now = run("status")["revision"]
+        if now != r["revision"]: moved.append((tool_name, code(r), r["revision"], now))
+    return r
 def code(r): return (r.get("error") or {}).get("code")
 daemon = subprocess.Popen([BIN, "start", f"http://127.0.0.1:{srv.server_port}/documents/aaa/w/bbb/e/a1"], env=env)
 try:
@@ -71,6 +79,7 @@ try:
     r = edit("organize_instances", action="delete", item="I2"); assert r["ok"] and len(tool("get_assembly")["instances"]) == 1, r; ok("delete asks, then deletes")
 
     # ---- tabs ----
+    holds[0] = True
     t = tool("list_tabs"); assert [(x["name"], x["type"], x["open"]) for x in t["tabs"]][0] == ("Assembly 1", "Assembly", True), t
     r = edit("manage_tab", action="rename", tab="Assembly 1", name="Gearbox"); assert r["ok"] and r["tab"]["name"] == "Gearbox", r; ok("rename a tab")
     r = edit("manage_tab", action="duplicate", tab="Part Studio 1"); assert r["ok"] and r["tab"]["name"] == "Part Studio 1 - Copy", r; ok("duplicate a tab")
@@ -93,6 +102,8 @@ try:
     s = tool("highlight", items=["JIK"]); assert s["selected"] == ["JIK"], s
     r = tool("open_tab", tab="Feature Studio 1"); assert r["ok"] and r["opened"]["open"], r; ok("open a tab")
     assert code(tool("get_assembly")) == "UNSUPPORTED"
+
+    holds[0] = False; assert not moved, moved; ok("the revision in a reply is the current one")
 
     # ---- FeatureScript ----
     c = tool("get_featurescript"); assert "boss = 1" in c["code"] and c["uncommitted"] is False and c["notices"]["unknown"], c; ok("read code")

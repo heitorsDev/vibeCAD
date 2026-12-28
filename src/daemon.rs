@@ -261,16 +261,7 @@ fn handle(msg: &Value, state: &Mutex<State>, pipe: &Arc<Pipe>, scripts: &[String
                     pause(pipe, &session, true);
                     return;
                 }
-                let old = st.pages.get(&session).map(|(v, _)| v);
-                let changed = old.and_then(crate::context::headline) != crate::context::headline(&report);
-                let key = |v: &Value| (v["target"].clone(), v["model_rev"].clone());
-                if old.map(key) != Some(key(&report)) {
-                    st.revision += 1;
-                }
-                st.pages.insert(session, (report, now_ms()));
-                if changed {
-                    update_headers(&st, pipe);
-                }
+                accept(&mut st, pipe, session, report);
             }
         }
         Some("Runtime.bindingCalled") if p["name"] == INPUT => {
@@ -335,6 +326,33 @@ fn handle(msg: &Value, state: &Mutex<State>, pipe: &Arc<Pipe>, scripts: &[String
         }
         _ => {}
     }
+}
+
+/// Takes in what a page says about itself. Reports come on their own and with tool answers, by two routes, so
+/// one can arrive after a newer one. That one is ignored.
+pub fn accept(st: &mut State, pipe: &Pipe, session: String, report: Value) {
+    if !st.sharing || !st.targets.values().any(|s| *s == session) {
+        return;
+    }
+    let old = st.pages.get(&session).map(|(v, _)| v);
+    if old.is_some_and(|o| order(&report) < order(o)) {
+        return;
+    }
+    let changed = old.and_then(crate::context::headline) != crate::context::headline(&report);
+    let key = |v: &Value| (v["target"].clone(), v["model_rev"].clone());
+    if old.map(key) != Some(key(&report)) {
+        st.revision += 1;
+    }
+    st.pages.insert(session, (report, now_ms()));
+    if changed {
+        update_headers(st, pipe);
+    }
+}
+
+/// When the page was loaded, then the number of its report.
+fn order(report: &Value) -> (f64, f64) {
+    let n = |i: usize| report["order"][i].as_f64().unwrap_or(0.0);
+    (n(0), n(1))
 }
 
 pub fn current(st: &State) -> Value {

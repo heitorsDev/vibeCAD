@@ -121,7 +121,7 @@ fn call(name: &str, args: &Value, client: &str, seen: &mut Option<String>) -> Re
     Ok(match state {
         Err(e) => text(e, true),
         Ok(mut s) if name == "get_context" => {
-            for internal in ["probes", "sent_at", "focused_at", "delivery_ms"] {
+            for internal in ["probes", "sent_at", "order", "focused_at", "delivery_ms"] {
                 s.as_object_mut().map(|o| o.shift_remove(internal));
             }
             crate::context::for_client(&mut s, seen);

@@ -581,7 +581,8 @@
   // __OSB_MORE__
 
   // ---- entry points used by vibeCAD ----
-  const answer = async (f) => {
+  const answer = async (f) => ({ ...(await outcome(f)), page_report: attempt(() => window.__osbReport()) });
+  const outcome = async (f) => {
     try { return { ok: true, ...(await f()) }; } catch (e) {
       if (e instanceof Stop) return { ok: false, error: { code: e.code, message: e.message, ...(e.data ?? {}) } };
       return { ok: false, error: { code: "BRIDGE_ERROR", message: `${e.name}: ${e.message}. Onshape may have changed.` } };

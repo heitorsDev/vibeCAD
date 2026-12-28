@@ -18,7 +18,7 @@
 
   let list = null, model = null, subs = [];
   let modelRev = 0, modelChangedAt = null, selectionAt = 0;
-  let busy = null, focusedAt = Date.now(), last = "", lastSent = 0;
+  let busy = null, focusedAt = Date.now(), last = "", lastSent = 0, sent = 0;
 
   const mgr = () => window.btTs?.selectionMgr;
   const readList = () =>
@@ -108,8 +108,11 @@
     const now = Date.now();
     if (!force && text === last && now - lastSent < 2000) return;
     last = text; lastSent = now;
-    attempt(() => window.__osbSend(JSON.stringify({ sent_at: now, ...snap })));
+    attempt(() => window.__osbSend(JSON.stringify(numbered(snap))));
   }
+  const numbered = (snap) => ({ sent_at: Date.now(), order: [performance.timeOrigin, ++sent], ...snap });
+  // A tool's answer takes this along, so that its revision already counts what the tool changed.
+  window.__osbReport = () => { rebind(); return numbered(snapshot()); };
 
   function rebind() {
     const nextList = readList(), nextModel = readModel();

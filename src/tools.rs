@@ -1,6 +1,6 @@
 //! The tools agents can call, and how one call runs: check, ask you, apply, log.
 use crate::browser::Pipe;
-use crate::daemon::{current, front_session, now_ms, update_headers, State};
+use crate::daemon::{accept, current, front_session, now_ms, update_headers, State};
 use crate::gate::{Decision, Gate, Mode, Request, Rules};
 use serde_json::{json, Value};
 use std::sync::{mpsc, Mutex, MutexGuard, TryLockError};
@@ -102,7 +102,13 @@ pub fn run(call: &Value, state: &Mutex<State>, turn: &Mutex<()>, pipe: &Pipe) ->
             return crate::levels::run(method, &page_args, &target);
         }
         let script = format!("window.__osb.{method}({}, {page_args})", json!(page_tool));
-        pipe.eval(&session, None, &script, limit).unwrap_or_else(|e| fail("BRIDGE_ERROR", e))
+        let mut out = pipe.eval(&session, None, &script, limit).unwrap_or_else(|e| fail("BRIDGE_ERROR", e));
+        // Without this, the revision in the answer could be older than the change the tool just made.
+        let report = out.as_object_mut().and_then(|o| o.shift_remove("page_report")).unwrap_or_default();
+        if report["target"].is_object() {
+            accept(&mut state.lock().unwrap(), pipe, session.clone(), report);
+        }
+        out
     };
     if kind == "read" {
         return with_revision(in_page("run", READ_LIMIT), state);
@@ -223,6 +229,10 @@ fn edit(call: &Value, name: &str, session: &str, state: &Mutex<State>, pipe: &Pi
     if plan["ok"] != true {
         return with_revision(plan, state);
     }
+    // The plan brought the page's latest state. Do not ask about a change that is already out of date.
+    if let Some(e) = stale() {
+        return e;
+    }
     let texts = |v: &Value| -> Vec<String> { v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect() };
     let request = Request {
         tool: name.to_string(),
@@ -249,10 +259,10 @@ fn edit(call: &Value, name: &str, session: &str, state: &Mutex<State>, pipe: &Pi
         _ => {}
     }
     // Approval covers this exact change, so check that nothing moved meanwhile.
+    let again = in_page("plan", READ_LIMIT);
     if let Some(e) = stale() {
         return e;
     }
-    let again = in_page("plan", READ_LIMIT);
     if again["changes"] != plan["changes"] || again["document"] != plan["document"] {
         return fail("STALE_STATE", "The model changed while waiting. Nothing was edited. Read again, then ask again.");
     }
