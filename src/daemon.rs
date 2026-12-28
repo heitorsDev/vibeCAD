@@ -166,6 +166,9 @@ pub fn start(url: Option<&str>) -> Result<(), String> {
     if request("ping").is_ok() {
         return browser::open_window(&profile_path()?, url).map_err(|e| format!("cannot open a window: {e}"));
     }
+    if std::env::var_os("VIBECAD_PROFILE").is_none() {
+        crate::moved::adopt()?;
+    }
     let (socket, profile) = (socket_path()?, profile_path()?);
     private_dir(socket.parent().unwrap())?;
     private_dir(&profile)?;

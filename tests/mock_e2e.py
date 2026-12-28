@@ -89,11 +89,11 @@ try:
     r = json.loads(run("tool", "add_mate", "{}").stdout); assert r["error"]["code"] == "UNSUPPORTED" and "not been checked" in r["error"]["message"], r; ok("tools not checked in real Onshape are off")
     run("share", "off"); assert not state()["available"] and run("context").stdout == ""; run("share", "on"); ok("sharing off hides everything")
     until(lambda s: s.get("available"), "on again"); time.sleep(0.5)  # the switch acts on what it shows, so let it redraw
-    run("test-press", "30", "17"); until(lambda s: "turned vibeCAD off" in s.get("reason", ""), "switch turns it off"); assert run("context").stdout == ""; ok("header switch turns vibeCAD off")
+    run("test-press-text", "Share Onshape context with agents"); until(lambda s: "turned vibeCAD off" in s.get("reason", ""), "switch turns it off"); assert run("context").stdout == ""; ok("header switch turns vibeCAD off")
     assert os.path.exists(tmp.name + "/off"); ok("off is remembered")
     n = len(commands); tell("reload"); until(lambda s: len(commands) > n, "reloaded while off"); time.sleep(1.5)
     assert not state()["available"]; ok("stays off after a reload")
-    run("test-press", "30", "17"); until(lambda s: s.get("available"), "switch turns it on"); ok("header switch turns it back on")
+    run("test-press-text", "Share Onshape context with agents"); until(lambda s: s.get("available"), "switch turns it on"); ok("header switch turns it back on")
     n = len(commands); tell("reload"); until(lambda s: len(commands) > n and s.get("available") and (s["selection"] or {}).get("total") == 0, "recovers after reload"); ok("reload")
     n = len(commands); tell("flaky"); end = time.time() + 14
     while len(app_loads) < 4 and time.time() < end: time.sleep(0.1)

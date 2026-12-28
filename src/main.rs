@@ -4,6 +4,7 @@ mod daemon;
 mod gate;
 mod levels;
 mod mcp;
+mod moved;
 mod style;
 mod terminal;
 mod tools;

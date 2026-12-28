@@ -176,8 +176,8 @@ try:
 
     # ---- the switch
     page("pick('F1')"); until(lambda: shown(find(tag="button", text="Ask")), "Ask"); click("Ask"); until(lambda: "1 planar face" in on(find("box"), "return this.innerText"), "box")
-    run("share", "off") if False else mouse(24, 17); type_("quiet"); time.sleep(0.4); on(find(tag="textarea", label="Ask about this selection"), "this.focus()"); type_("quiet"); n = len(got()); enter()
-    until(lambda: got()[n:].endswith("\r"), "sent"); assert "F1" not in got()[n:], got()[n:]; mouse(24, 17); ok("with vibeCAD off, no context is sent")
+    run("share", "off") if False else run("test-press-text", "Share Onshape context with agents"); type_("quiet"); time.sleep(0.4); on(find(tag="textarea", label="Ask about this selection"), "this.focus()"); type_("quiet"); n = len(got()); enter()
+    until(lambda: got()[n:].endswith("\r"), "sent"); assert "F1" not in got()[n:], got()[n:]; run("test-press-text", "Share Onshape context with agents"); ok("with vibeCAD off, no context is sent")
 
     # ---- the end
     click("End"); until(lambda: not alive(pid) and find("welcome") and shown(find("welcome")), "End ends it"); ok("End ends the program")
