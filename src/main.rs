@@ -3,15 +3,17 @@ mod context;
 mod daemon;
 mod gate;
 mod mcp;
+mod tools;
 
 use std::process::ExitCode;
 
 const USAGE: &str = "onshape-bridge: live Onshape context for agents
 
-  start [URL]     open the Onshape window and run the bridge
+  start [URL]     open the Onshape window and run the bridge; again: one more window
   stop            close the window and the bridge
   status          show the current state as JSON
   share on|off    same as the switch in the window: off stops all reading
+  tool NAME JSON  run one tool, with the same permissions as an agent
   mcp             MCP server over stdio (used by agents)
   context         short context for a prompt hook; silent if unavailable";
 
@@ -24,7 +26,12 @@ fn main() -> ExitCode {
         ["status"] => print(daemon::request("state")),
         ["share", "on"] => print(daemon::request("share_on")),
         ["share", "off"] => print(daemon::request("share_off")),
-        ["test-press-switch"] => print(daemon::request("test_press_switch")),
+        ["test-press", x, y] => print(daemon::request(&format!("test_press {x} {y}"))),
+        ["test-press-text", label] => print(daemon::request_within(&format!("test_press_text {label}"), std::time::Duration::from_secs(8))),
+        ["tool", name, args] => match args.parse() {
+            Ok(args) => print(mcp::call_tool(name, args, "Command line")),
+            Err(e) => Err(format!("arguments must be JSON: {e}")),
+        },
         ["dev-eval"] => {
             let script = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
             let line = format!("dev_eval {}", serde_json::json!(script));

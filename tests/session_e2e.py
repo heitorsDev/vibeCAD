@@ -16,7 +16,7 @@ threading.Thread(target=srv.serve_forever, daemon=True).start()
 with tempfile.TemporaryDirectory(prefix="osb-", ignore_cleanup_errors=True) as tmp:
     os.mkdir(tmp + "/run")
     env = {**os.environ, "ONSHAPE_BRIDGE_TEST_HOST": "127.0.0.1", "ONSHAPE_BRIDGE_HEADLESS": "1",
-           "ONSHAPE_BRIDGE_RUNTIME": tmp + "/run", "ONSHAPE_BRIDGE_PROFILE": tmp + "/profile"}
+           "ONSHAPE_BRIDGE_RUNTIME": tmp + "/run", "ONSHAPE_BRIDGE_PROFILE": tmp + "/profile", "ONSHAPE_BRIDGE_CONFIG": tmp + "/config"}
     for n in range(3):
         before = len(seen)
         p = subprocess.Popen([BIN, "start", f"http://127.0.0.1:{srv.server_port}/documents"], env=env)

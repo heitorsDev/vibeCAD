@@ -49,7 +49,7 @@ srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); srv.daemon_threads =
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 tmp = tempfile.TemporaryDirectory(prefix="osb-", ignore_cleanup_errors=True)
 env = {**os.environ, "ONSHAPE_BRIDGE_TEST_HOST": "127.0.0.1", "ONSHAPE_BRIDGE_HEADLESS": "1",
-       "ONSHAPE_BRIDGE_RUNTIME": tmp.name + "/run", "ONSHAPE_BRIDGE_PROFILE": tmp.name + "/profile"}
+       "ONSHAPE_BRIDGE_RUNTIME": tmp.name + "/run", "ONSHAPE_BRIDGE_PROFILE": tmp.name + "/profile", "ONSHAPE_BRIDGE_CONFIG": tmp.name + "/config"}
 os.mkdir(tmp.name + "/run")
 run = lambda *a, **k: subprocess.run([BIN, *a], env=env, capture_output=True, text=True, **k)
 state = lambda: json.loads(run("status").stdout or "{}")
@@ -69,7 +69,6 @@ daemon = subprocess.Popen([BIN, "start", url], env=env)
 try:
     s = until(lambda s: s.get("available") and s["target"]["tab_type"], "page is reported")
     assert s["target"]["document"] == "mock doc" and s["target"]["editable"] and s["selection"]["total"] == 0; ok("target and empty selection")
-    assert run("start", url).returncode == 1; ok("second start is refused")
     t = time.time(); tell("select")
     s = until(lambda s: s["selection"]["total"] == 1, "selection arrives"); ms = (time.time() - t) * 1000
     assert s["measurement"]["state"] == "pending"; ok(f"selection visible to a client in {ms:.0f} ms, measurement marked pending")
@@ -87,11 +86,11 @@ try:
     assert [o["id"] for o in out] == [1, 2, 3, 4] and "JX9" in out[2]["result"]["content"][0]["text"]; ok("MCP")
     assert "available" in out[3]["result"]["content"][0]["text"]
     run("share", "off"); assert not state()["available"] and run("context").stdout == ""; run("share", "on"); ok("sharing off hides everything")
-    run("test-press-switch"); until(lambda s: "turned the bridge off" in s.get("reason", ""), "switch turns it off"); assert run("context").stdout == ""; ok("header switch turns the bridge off")
+    run("test-press", "30", "17"); until(lambda s: "turned the bridge off" in s.get("reason", ""), "switch turns it off"); assert run("context").stdout == ""; ok("header switch turns the bridge off")
     assert os.path.exists(tmp.name + "/off"); ok("off is remembered")
     n = len(commands); tell("reload"); until(lambda s: len(commands) > n, "reloaded while off"); time.sleep(1.5)
     assert not state()["available"]; ok("stays off after a reload")
-    run("test-press-switch"); until(lambda s: s.get("available"), "switch turns it on"); ok("header switch turns it back on")
+    run("test-press", "30", "17"); until(lambda s: s.get("available"), "switch turns it on"); ok("header switch turns it back on")
     n = len(commands); tell("reload"); until(lambda s: len(commands) > n and s.get("available") and (s["selection"] or {}).get("total") == 0, "recovers after reload"); ok("reload")
     n = len(commands); tell("flaky"); end = time.time() + 14
     while len(app_loads) < 4 and time.time() < end: time.sleep(0.1)

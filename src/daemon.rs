@@ -1,5 +1,6 @@
 //! Holds the latest state of each Onshape page and answers local clients.
 use crate::browser::{self, Pipe};
+use crate::gate::Gate;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
@@ -12,8 +13,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const ADAPTER: &str = include_str!("adapter.js");
 const HEADER: &str = include_str!("header.js");
+const TOOLS: &str = include_str!("page.js");
 const BINDING: &str = "__osbSend";
 const CONTROL: &str = "__osbControl";
+const INPUT: &str = "__osbInput";
 /// Isolated script world of the header; page scripts cannot use CONTROL.
 const HEADER_WORLD: &str = "onshape-bridge-header";
 const HOME: &str = "https://cad.onshape.com/documents";
@@ -21,17 +24,27 @@ const HOME: &str = "https://cad.onshape.com/documents";
 const STALE_MS: u64 = 6000;
 
 #[derive(Default)]
-struct State {
+pub struct State {
     /// Browser target id -> attached session id (empty while attaching).
     targets: HashMap<String, String>,
     /// Session id -> last report and when it arrived.
     pages: HashMap<String, (Value, u64)>,
     /// Session id -> script context of its header.
     headers: HashMap<String, i64>,
-    revision: u64,
+    pub revision: u64,
     sharing: bool,
+    pub gate: Gate,
+    /// Changes made by agents since the bridge started, newest last.
+    pub log: Vec<Value>,
+    pub changes: u64,
+    pub asks: u64,
+    /// The change waiting for your answer.
+    pub pending: Option<(u64, std::sync::mpsc::Sender<crate::tools::Answer>, Value)>,
+    /// Session of the page whose tool is running, and how much that page is scaled down.
+    /// Only this page may ask for input.
+    pub active: Option<(String, f64)>,
     /// When an agent last received context.
-    read_at: Option<u64>,
+    pub read_at: Option<u64>,
 }
 
 pub fn now_ms() -> u64 {
@@ -88,11 +101,13 @@ fn pause(pipe: &Pipe, session: &str, paused: bool) {
     pipe.send(Some(session), "Runtime.evaluate", json!({ "expression": format!("window.__osbPaused={paused}") }));
 }
 
-fn update_headers(st: &State, pipe: &Pipe) {
+pub fn update_headers(st: &State, pipe: &Pipe) {
     for (session, context) in &st.headers {
         let report = st.pages.get(session).map(|(v, _)| v);
         let info = json!({ "sharing": st.sharing, "read_at": st.read_at,
-            "detail": report.and_then(crate::context::headline).unwrap_or("Open a document to share it".into()) });
+            "detail": report.and_then(crate::context::headline).unwrap_or("Open a document to share it".into()),
+            "ask": st.pending.as_ref().map(|(_, _, ask)| ask), "rules": st.gate.describe(),
+            "log": st.log.iter().rev().take(50).collect::<Vec<_>>() });
         pipe.send(Some(session), "Runtime.evaluate",
             json!({ "contextId": context, "expression": format!("__osbHeader({info})") }));
     }
@@ -134,7 +149,7 @@ pub fn start(url: Option<&str>) -> Result<(), String> {
         return Err(format!("not an Onshape address: {url}"));
     }
     if request("ping").is_ok() {
-        return Err("Onshape Bridge is already running".into());
+        return browser::open_window(&profile_path()?, url).map_err(|e| format!("cannot open a window: {e}"));
     }
     let (socket, profile) = (socket_path()?, profile_path()?);
     private_dir(socket.parent().unwrap())?;
@@ -146,18 +161,19 @@ pub fn start(url: Option<&str>) -> Result<(), String> {
     let (mut child, pipe, messages) =
         browser::launch(&profile, url).map_err(|e| format!("cannot start Chromium: {e}"))?;
     let pipe = Arc::new(pipe);
-    let state = Arc::new(Mutex::new(State { sharing: !off_marker()?.exists(), ..State::default() }));
+    let state = Arc::new(Mutex::new(State { sharing: !off_marker()?.exists(), gate: Gate::load()?, ..State::default() }));
 
     let (s, p) = (state.clone(), pipe.clone());
+    let turn = Arc::new(Mutex::new(()));
     std::thread::spawn(move || {
         for client in listener.incoming().flatten() {
-            let (s, p) = (s.clone(), p.clone());
-            std::thread::spawn(move || answer(client, &s, &p));
+            let (s, p, t) = (s.clone(), p.clone(), turn.clone());
+            std::thread::spawn(move || answer(client, &s, &t, &p));
         }
     });
 
     let hosts_json = json!(hosts).to_string();
-    let scripts = [ADAPTER, HEADER].map(|s| s.replace("__OSB_HOSTS__", &hosts_json));
+    let scripts = [ADAPTER, HEADER, TOOLS].map(|s| s.replace("__OSB_HOSTS__", &hosts_json));
     pipe.send(None, "Target.setDiscoverTargets", json!({ "discover": true }));
     for msg in messages {
         if !pipe.resolve(&msg) {
@@ -169,7 +185,7 @@ pub fn start(url: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-fn handle(msg: &Value, state: &Mutex<State>, pipe: &Pipe, scripts: &[String; 2], hosts: &[String]) {
+fn handle(msg: &Value, state: &Mutex<State>, pipe: &Arc<Pipe>, scripts: &[String; 3], hosts: &[String]) {
     let p = &msg["params"];
     let text = |v: &Value| v.as_str().unwrap_or("").to_string();
     match msg["method"].as_str() {
@@ -201,7 +217,9 @@ fn handle(msg: &Value, state: &Mutex<State>, pipe: &Pipe, scripts: &[String; 2],
             pipe.send(s, "Page.enable", json!({}));
             pipe.send(s, "Runtime.addBinding", json!({ "name": BINDING }));
             pipe.send(s, "Runtime.addBinding", json!({ "name": CONTROL, "executionContextName": HEADER_WORLD }));
-            let [adapter, header] = scripts;
+            pipe.send(s, "Runtime.addBinding", json!({ "name": INPUT }));
+            let [adapter, header, tools] = scripts;
+            pipe.send(s, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": tools, "runImmediately": true }));
             pipe.send(s, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": adapter, "runImmediately": true }));
             pipe.send(s, "Page.addScriptToEvaluateOnNewDocument",
                 json!({ "source": header, "worldName": HEADER_WORLD, "runImmediately": true }));
@@ -229,9 +247,24 @@ fn handle(msg: &Value, state: &Mutex<State>, pipe: &Pipe, scripts: &[String; 2],
                 }
             }
         }
+        Some("Runtime.bindingCalled") if p["name"] == INPUT => {
+            let session = text(&msg["sessionId"]);
+            let active = state.lock().unwrap().active.clone().filter(|(s, _)| *s == session);
+            if let (Some((_, scale)), Ok(payload)) = (active, serde_json::from_str::<Value>(p["payload"].as_str().unwrap_or(""))) {
+                let pipe = pipe.clone();
+                std::thread::spawn(move || crate::tools::input(&session, scale, &payload, &pipe));
+            }
+        }
         Some("Runtime.bindingCalled") if p["name"] == CONTROL => {
             let mut st = state.lock().unwrap();
             match p["payload"].as_str() {
+                Some(json) if json.starts_with('{') => {
+                    let msg = serde_json::from_str(json).unwrap_or_default();
+                    if let Err(e) = crate::tools::control(&msg, &mut st) {
+                        eprintln!("{e}");
+                    }
+                    update_headers(&st, pipe);
+                }
                 Some("hello") => {
                     if let Some(context) = p["executionContextId"].as_i64() {
                         st.headers.insert(text(&msg["sessionId"]), context);
@@ -265,7 +298,7 @@ fn handle(msg: &Value, state: &Mutex<State>, pipe: &Pipe, scripts: &[String; 2],
     }
 }
 
-fn current(st: &State) -> Value {
+pub fn current(st: &State) -> Value {
     if !st.sharing {
         return json!({ "available": false, "reason": "The user turned the bridge off. They can turn it on with the switch at the top of the Onshape window." });
     }
@@ -291,7 +324,7 @@ fn current(st: &State) -> Value {
 }
 
 /// Session of the page you used last.
-fn front_session(st: &State) -> Option<String> {
+pub fn front_session(st: &State) -> Option<String> {
     let live = st.pages.iter().filter(|(_, (v, _))| v["target"].is_object());
     live.max_by_key(|(_, (v, _))| v["focused_at"].as_u64().unwrap_or(0)).map(|(s, _)| s.clone())
 }
@@ -304,13 +337,31 @@ fn dev_eval(script: &str, state: &Mutex<State>, pipe: &Pipe) -> Value {
     }
     let script: String = serde_json::from_str(script).unwrap_or_default();
     let Some(session) = front_session(&state.lock().unwrap()) else { return json!({ "error": "no page" }) };
-    match pipe.eval(&session, None, &script, Duration::from_secs(50)) {
+    match crate::tools::active(state, &session, pipe, || pipe.eval(&session, None, &script, Duration::from_secs(50))) {
         Ok(v) => json!({ "value": v }),
         Err(e) => json!({ "error": e }),
     }
 }
 
-fn answer(client: UnixStream, state: &Mutex<State>, pipe: &Pipe) {
+fn testing() -> bool {
+    std::env::var_os("ONSHAPE_BRIDGE_TEST_HOST").is_some()
+}
+
+/// Lets the end-to-end tests press a header button with a real click. Only with the mock page.
+fn test_press_text(label: &str, state: &Mutex<State>, pipe: &Pipe) -> Value {
+    let Some((session, context)) = state.lock().unwrap().headers.iter().next().map(|(s, c)| (s.clone(), *c)) else { return json!({ "ok": false }) };
+    let at = pipe.eval(&session, Some(context), &format!("__osbFind({})", json!(label)), Duration::from_secs(3)).unwrap_or_default();
+    if at.is_null() {
+        return json!({ "ok": false });
+    }
+    for kind in ["mousePressed", "mouseReleased"] {
+        let click = json!({ "type": kind, "x": at["x"], "y": at["y"], "button": "left", "clickCount": 1 });
+        let _ = pipe.call(Some(&session), "Input.dispatchMouseEvent", click, Duration::from_secs(3));
+    }
+    json!({ "ok": true })
+}
+
+fn answer(client: UnixStream, state: &Mutex<State>, turn: &Mutex<()>, pipe: &Pipe) {
     let _ = client.set_read_timeout(Some(Duration::from_secs(1)));
     let mut line = String::new();
     if BufReader::new(&client).read_line(&mut line).is_err() {
@@ -318,6 +369,13 @@ fn answer(client: UnixStream, state: &Mutex<State>, pipe: &Pipe) {
     }
     let reply = if let Some(script) = line.trim().strip_prefix("dev_eval ") {
         dev_eval(script, state, pipe)
+    } else if let Some(label) = line.trim().strip_prefix("test_press_text ").filter(|_| testing()) {
+        test_press_text(label, state, pipe)
+    } else if let Some(call) = line.trim().strip_prefix("tool ") {
+        match serde_json::from_str(call) {
+            Ok(call) => crate::tools::run(&call, state, turn, pipe),
+            Err(e) => json!({ "error": e.to_string() }),
+        }
     } else {
         let mut st = state.lock().unwrap();
         match line.trim() {
@@ -336,11 +394,12 @@ fn answer(client: UnixStream, state: &Mutex<State>, pipe: &Pipe) {
                 Err(e) => json!({ "sharing": st.sharing, "warning": e }),
             },
             // Lets the end-to-end test press the real switch. Only with the mock page.
-            "test_press_switch" if std::env::var_os("ONSHAPE_BRIDGE_TEST_HOST").is_some() => {
+            c if c.starts_with("test_press ") && testing() => {
+                let at: Vec<f64> = c.split(' ').skip(1).filter_map(|n| n.parse().ok()).collect();
                 for session in st.headers.keys() {
                     for kind in ["mousePressed", "mouseReleased"] {
                         pipe.send(Some(session), "Input.dispatchMouseEvent",
-                            json!({ "type": kind, "x": 30, "y": 17, "button": "left", "clickCount": 1 }));
+                            json!({ "type": kind, "x": at.first(), "y": at.get(1), "button": "left", "clickCount": 1 }));
                     }
                 }
                 json!({ "ok": true })

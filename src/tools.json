@@ -1,0 +1,24 @@
+[
+  {"name":"get_model","x":"read","description":"Features (with IDs, state and errors), parts with sizes, variables and rollback position of the open Part Studio; or the instances and mates of the open Assembly.","args":{}},
+  {"name":"get_feature","x":"read","description":"Every parameter value and input of one feature.","args":{"feature":{"type":"string","description":"Feature ID, or its exact name","required":true}}},
+  {"name":"get_sketch","x":"read","description":"Entities, constraints and dimensions of one sketch, in the sketch plane.","args":{"sketch":{"type":"string","description":"Sketch feature ID or exact name","required":true}}},
+  {"name":"list_feature_types","x":"read","description":"Feature types usable in this tab, built-in and custom. Use the returned type with describe_feature_type and add_feature.","args":{"search":{"type":"string","description":"Only types containing this text"}}},
+  {"name":"describe_feature_type","x":"read","description":"The live definition of a feature type: parameter IDs, units, limits, options, defaults, accepted geometry and when each applies. Read it before add_feature.","args":{"type":{"type":"string","required":true}}},
+  {"name":"query_geometry","x":"read","description":"Finds faces, edges, vertices by part, feature, shape, size, direction or position. Sizes are in mm. Pass the returned items as references to other tools; they are found again by description if IDs changed.","args":{
+    "kind":{"type":"string","enum":["face","edge","vertex"]},"shape":{"type":"string","enum":["plane","cylinder","cone","sphere","torus","revolved","extruded","line","circle","ellipse","spline","other"]},
+    "part":{"type":"string","description":"Part name or ID"},"feature":{"type":"string","description":"Only geometry this feature made"},"radius_mm":{"type":"number"},
+    "facing":{"type":"string","description":"Planar faces looking this way: +X -X +Y -Y +Z -Z"},"furthest":{"type":"string","description":"Only the item(s) furthest along +X -X +Y -Y +Z -Z. The top face is kind=face, facing=+Z, furthest=+Z"},
+    "ids":{"type":"array","items":{"type":"string"}},"limit":{"type":"integer","minimum":1,"maximum":200}}},
+  {"name":"measure","x":"show","description":"Selects the items on screen and returns Onshape's own measurement: size of one item, or distance and angle between two.","args":{"items":{"type":"array","description":"IDs or references","required":true}}},
+  {"name":"highlight","x":"show","description":"Selects items on screen so the user can see what you mean.","args":{"items":{"type":"array","description":"IDs or references","required":true}}},
+  {"name":"ask_user_to_pick","x":"pick","description":"Asks the user to select geometry in Onshape and waits for it. Use it when several candidates fit.","args":{"message":{"type":"string","description":"What to select, in one short sentence","required":true}}},
+  {"name":"render_view","x":"show","description":"An image of the 3D view, only for judging appearance. Use the other tools for facts.","args":{"view":{"type":"string","enum":["front","back","left","right","top","bottom","isometric"]},"fit":{"type":"boolean"}}},
+  {"name":"edit_feature","x":"edit","description":"Changes parameters of an existing feature. The user may be asked to approve. The result has the values before and after, errors and parts. A change that fails to build is cancelled.","args":{
+    "feature":{"type":"string","description":"Feature ID or exact name","required":true},"parameters":{"type":"object","description":"Parameter ID to new value. Quantities need units: \"10 mm\". Geometry is a list of IDs, references or plane names.","required":true},
+    "preview":{"type":"boolean","description":"Try it, report the result, then cancel"}}},
+  {"name":"add_feature","x":"edit","description":"Adds any built-in or custom feature. Read describe_feature_type first.","args":{
+    "type":{"type":"string","required":true},"parameters":{"type":"object","description":"As in edit_feature. Omitted parameters keep their defaults."},"name":{"type":"string","description":"A meaningful name for the new feature"},"preview":{"type":"boolean"}}},
+  {"name":"organize_features","x":"edit","description":"Renames, suppresses, unsuppresses or deletes a feature, or moves the rollback bar.","args":{
+    "action":{"type":"string","enum":["rename","suppress","unsuppress","delete","roll_to_here","roll_to_end"],"required":true},"feature":{"type":"string"},"name":{"type":"string","description":"New name, for rename"}}},
+  {"name":"undo_change","x":"edit","description":"Reverts one change made by an agent, by its change_id. Refuses if the user changed the same values since.","args":{"change_id":{"type":"integer","required":true}}}
+]
