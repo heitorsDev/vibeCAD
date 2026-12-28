@@ -142,7 +142,7 @@ fn capabilities(s: &Value) -> Value {
     };
     json!({
         "reading": reads,
-        "not_built_yet": ["editing", "feature parameters", "geometry search", "FeatureScript", "sidebar apps", "assembly mates", "sketches", "documents"],
+        "not_built_yet": ["reading or editing assemblies", "writing FeatureScript", "sidebar apps", "drawing in sketches", "creating or organising documents and tabs"],
         "advice": "For anything not built yet, tell the user the manual step in Onshape instead of guessing.",
     })
 }

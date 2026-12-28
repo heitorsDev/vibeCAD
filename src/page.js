@@ -304,8 +304,6 @@
   const read = {};
 
   read.get_model = () => {
-    const kind = kindOfTab();
-    if (kind === "Assembly") return read.get_assembly();
     need("Part Studio");
     const m = model(), all = nodes(), bar = attempt(() => m.getRollbackBarNodeIndex(), -1);
     const list = all.map((n, i) => [n, i]).filter(([n]) => n.getIsFeature?.() || n.getIsFolder?.());
