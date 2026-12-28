@@ -2,6 +2,7 @@ mod browser;
 mod context;
 mod daemon;
 mod gate;
+mod harness;
 mod mcp;
 
 use std::process::ExitCode;
