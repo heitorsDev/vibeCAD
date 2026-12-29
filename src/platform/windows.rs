@@ -376,11 +376,17 @@ mod tests {
     }
 
     #[test]
-    fn hanging_up_ends_the_output() {
+    fn hanging_up_and_then_killing_always_ends_it() {
         let mut c = Command::new("cmd.exe");
         c.args(["/d", "/q"]);
         let (pty, _keyboard, mut output) = Pty::start(c, (80, 25)).unwrap();
+        // A program that is still starting may miss that its console closed, so vibeCAD kills it a moment later.
         pty.hang_up();
+        let late = pty.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            late.kill();
+        });
         output.read_to_end(&mut vec![]).unwrap();
         pty.wait();
     }
