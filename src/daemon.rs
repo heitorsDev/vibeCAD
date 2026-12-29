@@ -18,6 +18,9 @@ const MORE_TOOLS: &str = concat!(include_str!("page_features.js"), include_str!(
 /// Everything drawn around Onshape, as one script. Each part checks that it is on an allowed page.
 const HEADER: &str = concat!("(() => {\n\"use strict\";\nif (window !== window.top || window.__osbHeader) return;\nconst allowed = __OSB_HOSTS__, host = location.hostname;\n",
     "if (!allowed.some((h) => host === h || host.endsWith(\".\" + h))) return;\n",
+    // The first page can load before we are attached. Its scripts would then get keys typed in the terminal
+    // before we do, so it loads again, with us first.
+    "if (document.scripts.length) { location.reload(); return; }\n",
     include_str!("look.js"), include_str!("header.js"), include_str!("../vendor/xterm/xterm.js"), "\n;",
     include_str!("../vendor/xterm/addon-fit.js"), "\n;", include_str!("terminal.js"), "})();");
 const TERMINAL_CSS: &str = include_str!("../vendor/xterm/xterm.css");

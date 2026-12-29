@@ -52,7 +52,7 @@ You ──► Chromium app window (dedicated profile) ── Onshape
 - **Never answers for you:** if the terminal shows a menu or a question, the box refuses to send, because Enter would choose an answer. This is recognised from the text on screen, so an unknown kind of question could be missed.
 - **Who can type:** only trusted keys and clicks in the header's isolated world. There is no socket command, MCP tool or page function for it. The page sees none of the keys. Control characters are removed from document names before they are pasted.
 - **Lifetime:** survives reloads, tab changes and Hide. Ends with End, or with vibeCAD.
-- **Open:** the first page can load before vibeCAD is attached to it. Its scripts then get keys typed in the terminal before vibeCAD does, until the page is reloaded. Seen on Windows, with the mock page.
+- **First in line:** the page sees no keys because vibeCAD listens before any page script. If a page script was there first, as can happen when the window opens, the page is reloaded once.
 - **Open:** while an agent edits, Onshape has the feature open. If you type in Onshape at that moment, your keys can land in it.
 
 ### Style

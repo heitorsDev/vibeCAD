@@ -134,8 +134,6 @@ def start():
     return p
 
 daemon = start()
-# Open: a page that loads before vibeCAD attaches sees keys first (SPEC.md, "Agent terminal"). Often lost on Windows.
-if portable.WINDOWS: cdp("Page.reload"); time.sleep(1); until(lambda: find(tag="button", text="Agent"), "reloaded"); size(1280)
 try:
     # ---- the look
     until(lambda: right(".os-content-container") == 8, "Onshape is an inset card")
