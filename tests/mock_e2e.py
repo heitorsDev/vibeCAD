@@ -85,8 +85,8 @@ try:
     out = [json.loads(l) for l in run("mcp", input="\n".join(map(json.dumps, reqs)) + "\n").stdout.splitlines()]
     assert [o["id"] for o in out] == [1, 2, 3, 4] and "JX9" in out[2]["result"]["content"][0]["text"]; ok("MCP")
     assert "available" in out[3]["result"]["content"][0]["text"]
-    listed = {t["name"] for t in out[1]["result"]["tools"]}; assert "edit_feature" in listed and "add_mate" not in listed, listed
-    r = json.loads(run("tool", "add_mate", "{}").stdout); assert r["error"]["code"] == "UNSUPPORTED" and "not been checked" in r["error"]["message"], r; ok("tools not checked in real Onshape are off")
+    listed = {t["name"] for t in out[1]["result"]["tools"]}; assert "edit_feature" in listed and "write_featurescript" not in listed, listed
+    r = json.loads(run("tool", "write_featurescript", "{}").stdout); assert r["error"]["code"] == "UNSUPPORTED" and "not been checked" in r["error"]["message"], r; ok("tools not checked in real Onshape are off")
     run("share", "off"); assert not state()["available"] and run("context").stdout == ""; run("share", "on"); ok("sharing off hides everything")
     until(lambda s: s.get("available"), "on again"); time.sleep(0.5)  # the switch acts on what it shows, so let it redraw
     run("test-press-text", "Share Onshape context with agents"); until(lambda s: "turned vibeCAD off" in s.get("reason", ""), "switch turns it off"); assert run("context").stdout == ""; ok("header switch turns vibeCAD off")
