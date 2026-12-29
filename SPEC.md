@@ -209,7 +209,9 @@ vibeCAD returns a reference holding the ID plus a description: part, source feat
 | `add_feature` | Adds any built-in or custom feature, checked against its definition |
 | `edit_sketch` | Adds or changes entities, constraints and dimensions |
 | `write_featurescript` | Writes code, returns compiler errors, commits if clean |
-| `insert_instance` | Adds a part or assembly to an assembly |
+| `insert_instance` | Adds a part or assembly of this document to an assembly |
+| `find_standard_part` | Looks up screws, nuts, washers and pins in Onshape's standard content (a read) |
+| `insert_standard_part` | Adds one of them, in a chosen size |
 | `add_mate` | Adds a mate, group, relation or connector |
 | `organize_features` | Renames, reorders, suppresses, rolls back, groups in folders |
 | `manage_tab` | Creates, opens, renames, duplicates or moves tabs |
@@ -246,7 +248,9 @@ Edits accept `preview: true`: vibeCAD sets the values in the open feature, repor
 
 **What works this way.** `edit_sketch`, `edit_feature`, `add_feature`, `organize_features` and undo. All were **run in real Onshape** as whole tools on 2026-12-28 (client 1.225), with no click or key sent: numbers, options, checkboxes, text and geometry, preview, cancel, failed changes, custom features, suppress, rename, rollback, and both vibeCAD's undo and Onshape's own. Onshape often announces no change after such an edit, so vibeCAD raises the revision itself. An edit takes about 2 to 10 seconds, mostly waiting for confirmation.
 
-**Assemblies.** `get_assembly`, `insert_instance`, `add_mate` and `organize_instances` **ran in real Onshape** on 2026-12-28 with no click or key sent: inserting three copies in one step, fastening each to a hole edge with the points meeting within 0.01 mm, preview, undo, and the instance list. Those runs called plan and apply directly; the permission card was tested on the mock. Insert opens Onshape's Insert panel for a moment, because the list of parts exists only there, but nothing in it is clicked or filled in. A mate takes about 8 seconds. Undoing a mate leaves the parts where it put them.
+**Assemblies.** `get_assembly`, `insert_instance`, `add_mate` and `organize_instances` **ran in real Onshape** on 2026-12-28 with no click or key sent: inserting three copies in one step, fastening each to a hole edge with the points meeting within 0.01 mm, preview, undo, and the instance list. Those runs called plan and apply directly; the permission card was tested on the mock. Insert opens Onshape's Insert panel for a moment, because the list of parts exists only there, but nothing in it is clicked or filled in. A mate takes about 6 seconds. Undoing a mate leaves the parts where it put them. On 2026-12-29 the page code ran the same way in real Onshape for standard content, configured parts, subassemblies and the parts inside them, all eight mate types, all points, offsets and limits.
+
+Onshape keeps the geometry of an instance by tab, microversion **and configuration**, so vibeCAD asks Onshape for it by occurrence. The parts inside two copies of a subassembly share their IDs, so such a part's ID is its path, joined with dots. Standard content comes from Onshape's own service: it lists the parts, solves which options remain, and makes the chosen size. Asked for a reference, its controller hands over the finished part instead of waiting for a click.
 
 **Still to convert.** `render_view` turns the view with keys, and the FeatureScript and tab tools that change something click and type. That code is kept apart in `page_ui.js`. When it is all replaced, the code that sends input is deleted.
 
@@ -321,11 +325,12 @@ Sprocket, Assembly mirror, Auto Layout, Belt Gen, Chain Gen, Pocket, Spring, C2C
 | Need | Types or command | Status |
 |---|---|---|
 | Read instances, positions and mates | `get_assembly` | Tested, also with several copies of one part |
-| Insert parts, several copies at once | Onshape's insert function | `insert_instance`: Tested. Of this document, without a configuration. Inserting an assembly is Open, and off |
-| Insert from other documents, standard content | Same dialog | Seen |
-| Mates (fastened and other types) | `mate` | `add_mate`: fastened, slider and cylindrical Tested. Other types Open, and refused |
-| Mate inputs chosen by reference | Point given to the open mate dialog | Tested: `face_centre`, `circle_centre`, `axis_top`, `axis_middle`. `edge_midpoint`, `vertex` and `axis_bottom` Open, and refused |
-| Offsets and limits | `mate` parameters | Built, off. Open |
+| Insert parts, several copies at once | Onshape's insert function | `insert_instance`: Tested, with parts, assemblies and configurations chosen from a list. Configuration inputs that are numbers, text or checkboxes are Open, and refused |
+| Standard content | Onshape's standard content service | `find_standard_part`, `insert_standard_part`: Tested with an ISO 4762 screw |
+| Insert from other documents | `getInsertables` with a document and version | Seen. Open |
+| Mates (fastened and other types) | `mate` | `add_mate`: all eight types Tested |
+| Mate inputs chosen by reference | Point given to the open mate dialog | Tested: `face_centre`, `circle_centre`, `axis_top`, `axis_middle`, `axis_bottom`, `edge_midpoint`, `vertex` |
+| Offsets, limits, turning a part around | `mate` parameters | Tested |
 | Other mates | `geometryMate` `widthMate` `mateGroup` `mateRelation` `mateConnector` | Seen |
 | Repeated parts | `pattern` `replicate` `assemblyMirror` `derivedAssemblyMirror` | Seen |
 | Fix, suppress, hide, delete | Onshape's commands for instances and mates | `organize_instances`: Tested. Mates can be suppressed, renamed and deleted. Onshape names an instance after its part, so it cannot be renamed |

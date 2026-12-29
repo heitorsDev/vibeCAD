@@ -122,7 +122,7 @@
     else list.contextMenuRollbackBarReorder(action === "roll_to_here" ? n : null);
   };
 
-  // ---- assemblies. None of this has been run live as a tool ----
+  // ---- assemblies ----
   /// A mate's points are given to Onshape's own handler for a chosen inference, as data. That call worked by hand.
   act.addMate = ({ type, sides, rows, preview, report }) => {
     const had = new Set(mateIds()), POINTS_IN = "mateConnectorsQuery";
@@ -153,7 +153,7 @@
 
   /// Onshape's list of what can be inserted only exists while its Insert panel is open. So the panel opens for a
   /// moment; nothing in it is clicked or filled in. Everything inserted is one step in the document's history.
-  act.insertInstances = async (name, count, tab) => {
+  async function throughInsertPanel(prepare, count) {
     const service = attempt(() => btTs.injector.AssemblyService), widget = attempt(() => btTs.injector.SelectItemWidgetService);
     const tree = attempt(() => btTs.injector.ElementService.getDocumentController().getActiveAssemblyTreeController());
     if (!service || !widget || !tree) stop("BRIDGE_ERROR", "Onshape's insert functions were not found");
@@ -161,27 +161,14 @@
     const added = () => instanceIds().filter((id) => !before.has(id));
     tree.openInsertDialog();
     try {
-      const groups = () => attempt(() => widget.insertablesGroupsById[panel().dialogId].filter((g) => g.getIsLoaded()), []);
-      const offered = () => groups().flatMap((g) => g.getElementInsertableViewModels().flatMap((e) => [
-        ...(__OSB_PENDING__ && isAssemblyTab(e.getElementId()) ? [{ g, v: e, e }] : []), ...(e.getChildViewModels() ?? []).filter((v) => v.insertable?.deterministicId).map((v) => ({ g, v, e }))]))
-        .map((x) => ({ ...x, name: x.v.getInsertableName().trim(), tab: tabName(x.e.getElementId()), tab_id: x.e.getElementId() }));
-      const matches = () => offered().filter((x) => x.name === name.trim() && (tab === undefined || x.tab === tab || x.tab_id === tab));
-      let last = -1;
-      await until(() => { const n = offered().length, still = n > 0 && n === last; last = n; return still; }, 10000, 300);
-      const hit = matches();
-      if (hit.length > 1) stop("AMBIGUOUS", `${hit.length} parts are named "${name}". Give the tab too.`, { candidates: hit.map((x) => ({ part: x.name, tab: x.tab, tab_id: x.tab_id })) });
-      if (!hit.length) stop("NOT_FOUND", `This document offers no part or assembly named "${name}"${tab === undefined ? "" : ` in "${tab}"`}`, { offered: offered().map((x) => ({ part: x.name, tab: x.tab })).slice(0, 50) });
-      const { g, v, e } = hit[0];
-      if ([v, e].some((x) => attempt(() => x.getHasConfigurations()))) stop("UNSUPPORTED", `${name} has configurations, which vibeCAD cannot choose yet`);
-      const chosen = widget.createInsertableSelection(v.insertable, attempt(() => v.getConfigurationForCurrentInsertables()) ?? []);
-      const kinds = attempt(() => g.getFilterBar().getEligibleFilters()) ?? [0];
+      const { name, chosen, kinds } = await prepare(widget, panel);
       for (let i = 0; i < count; i++) {
         let failed = null;
-        Promise.resolve(tree.insertIntoAssembly([chosen], 0, false, kinds)).catch((x) => { failed = x ?? "no reason given"; });
+        Promise.resolve(tree.insertIntoAssembly(chosen, 0, false, kinds)).catch((x) => { failed = x ?? "no reason given"; });
         if (!(await until(() => failed || added().length === i + 1, 15000)) || failed) stop("BRIDGE_ERROR", `Onshape did not insert ${name}${failed ? `: ${failed.message ?? failed}` : ""}`);
       }
       await settled();
-      service.closeAssemblyInsert();
+      if (count) service.closeAssemblyInsert(); else service.cancelInsertDialog();
       if (!(await until(() => !panel(), 5000))) stop("BRIDGE_ERROR", "Onshape did not finish the insert");
     } catch (x) {
       attempt(() => panel() && service.cancelInsertDialog());
@@ -191,7 +178,79 @@
     }
     await settled();
     return added();
+  }
+
+  /// Chooses a configuration of a tab in the Insert panel, and waits until its parts are those of that configuration.
+  async function configure(e, name, wanted) {
+    const defs = attempt(() => [...e.insertable.getConfigurationParameters()], []), now = () => attempt(() => [...e.getConfigurationForCurrentInsertables()], []);
+    if (!(await until(() => !e.isLoadingConfiguration && now().length, 10000))) stop("BRIDGE_ERROR", `The configurations of ${name} did not load`);
+    const rows = defs.map((d) => ({ name: d.parameterName, value: attempt(() => d.options.find((o) => o.option === d.defaultValue).optionName) ?? "its default", ...(d.options ? { choices: d.options.map((o) => o.optionName) } : {}) }));
+    if (!wanted) stop("INVALID_PARAMETER", `${name} has configurations. Say which in configuration, or give {} for the defaults.`, { options: rows });
+    const values = new Map(defs.filter((d) => d.options).map((d) => [d.parameterId, d.defaultValue]));
+    for (const [k, v] of Object.entries(wanted)) {
+      const d = defs.find((x) => x.parameterName === k || x.parameterId === k) ?? stop("NOT_FOUND", `${name} has no configuration input "${k}"`, { options: rows });
+      if (!d.options) stop("UNSUPPORTED", `"${k}" is not a list of choices. vibeCAD can only choose from lists yet, so ask the user to insert this one.`);
+      values.set(d.parameterId, (d.options.find((o) => o.optionName === v || o.option === v) ?? stop("INVALID_PARAMETER", `${k} cannot be "${v}"`, { options: rows })).option);
+    }
+    const right = (list) => [...values].every(([id, v]) => list?.find((p) => p.parameterId === id)?.value === v);
+    if (!right(now())) e.setConfiguration(now().map((p) => { const c = p.clone(); if (values.has(c.parameterId)) c.value = values.get(c.parameterId); return c; }));
+    const children = () => attempt(() => [...e.getChildViewModels()], []);
+    if (!(await until(() => !e.isLoadingConfiguration && e.isSelectedConfigurationLoaded !== false && right(now()) && children().every((v) => right(v.getConfigurationForCurrentInsertables())), 20000))) stop("BRIDGE_ERROR", `Onshape did not load this configuration of ${name}`);
+  }
+
+  act.insertInstances = (name, count, tab, configuration) => throughInsertPanel(async (widget, panel) => {
+    const groups = () => attempt(() => widget.insertablesGroupsById[panel().dialogId].filter((g) => g.getIsLoaded()), []);
+    const offered = () => groups().flatMap((g) => g.getElementInsertableViewModels().flatMap((e) => [
+      ...(isAssemblyTab(e.getElementId()) ? [{ g, v: e, e }] : []), ...(e.getChildViewModels() ?? []).filter((v) => v.insertable?.deterministicId).map((v) => ({ g, v, e }))]))
+      .map((x) => ({ ...x, name: x.v.getInsertableName().trim(), tab: tabName(x.e.getElementId()), tab_id: x.e.getElementId() }));
+    const matches = () => offered().filter((x) => x.name === name.trim() && (tab === undefined || x.tab === tab || x.tab_id === tab));
+    let last = -1;
+    await until(() => { const n = offered().length, still = n > 0 && n === last; last = n; return still; }, 10000, 300);
+    const hit = matches();
+    if (hit.length > 1) stop("AMBIGUOUS", `${hit.length} parts are named "${name}". Give the tab too.`, { candidates: hit.map((x) => ({ part: x.name, tab: x.tab, tab_id: x.tab_id })) });
+    if (!hit.length) stop("NOT_FOUND", `This document offers no part or assembly named "${name}"${tab === undefined ? "" : ` in "${tab}"`}`, { offered: offered().map((x) => ({ part: x.name, tab: x.tab })).slice(0, 50) });
+    const { g, e } = hit[0];
+    let { v } = hit[0];
+    if ([v, e].some((x) => attempt(() => x.getHasConfigurations()))) {
+      await configure(e, name, configuration);
+      if (v !== e) v = matches().find((x) => x.e === e)?.v ?? stop("NOT_FOUND", `This configuration has no part named "${name}"`, { offered: offered().filter((x) => x.e === e).map((x) => ({ part: x.name, tab: x.tab })) });
+    } else if (Object.keys(configuration ?? {}).length) stop("INVALID_PARAMETER", `${name} has no configurations`);
+    return { name, chosen: [widget.createInsertableSelection(v.insertable, attempt(() => v.getConfigurationForCurrentInsertables()) ?? [])], kinds: attempt(() => g.getFilterBar().getEligibleFilters()) ?? [0] };
+  }, count);
+
+  // ---- standard content. Onshape's own service lists it, solves the options and makes the chosen size ----
+  const answerOf = (o) => new Promise((done, fail) => o.subscribe({ next: done, error: (e) => fail(new Stop("BRIDGE_ERROR", `Onshape's standard content did not answer: ${attempt(() => e.error.message) ?? attempt(() => e.message) ?? "no reason given"}`)) }));
+  /// Its controller belongs to the Insert panel, so it is looked up in the panel's part of the page.
+  const contentController = (widget) => {
+    const find = (s) => { for (; s; s = s.$$childHead ? find(s.$$childHead) ?? s.$$nextSibling : s.$$nextSibling) if (Object.hasOwn(s, "ctrl") && s.ctrl?.StandardContentService && s.ctrl.doInsertInternal) return s; return null; };
+    return find(widget.$rootScope)?.ctrl ?? null;
   };
+  let content = null; // kept after the first look: it stays usable when the panel has closed
+  const standardContent = async () => {
+    if (!content) await throughInsertPanel(async (widget, panel) => {
+      content = await until(() => panel() && contentController(widget), 10000) ?? stop("BRIDGE_ERROR", "Onshape's standard content was not found");
+      return {};
+    }, 0);
+    const c = content, from = c.StandardContentService;
+    return {
+      list: (standard = null, category = null, types = null, type = null) => answerOf(from.getHierarchy({ standard, category, types, type, disableProduction: false })),
+      solve: async (id, parameters) => (await answerOf(from.getContentForId(id, c.minimizeComponentSolveData(parameters, null, null), undefined))).parameters ?? stop("BRIDGE_ERROR", "Onshape gave no options for this part"),
+    };
+  };
+  /// Asked for a reference, Onshape's controller hands over the finished part instead of waiting for a click in the view.
+  act.insertStandardPart = (id, setOptions, count) => throughInsertPanel(async (widget, panel) => {
+    const c = await until(() => panel() && contentController(widget), 10000) ?? stop("BRIDGE_ERROR", "Onshape's standard content was not found");
+    const idle = () => c.componentData?.parameters?.length && !c.isContentLoading && !c.isComponentLoading;
+    const loaded = async () => { if (!(await until(() => idle() || c.componentError, 20000)) || c.componentError) stop("BRIDGE_ERROR", `Onshape did not load this part${c.componentError ? `: ${c.componentError}` : ""}`); return c.componentData.parameters; };
+    c.initializeContent(location.pathname.split("/e/")[1].split("/")[0], id, null, null);
+    await setOptions((parameters) => { if (parameters) c.solveComponent(parameters); return loaded(); });
+    let chosen = null;
+    const end = c.$rootScope.$on("INSERTABLE_REFERENCES_CHANGED", (_, __, x) => { chosen = x?.newSelections ?? null; });
+    c.isInsertingComponentReference = true;
+    try { c.doInsertInternal(0); await until(() => chosen?.length, 30000); } finally { end(); c.isInsertingComponentReference = false; }
+    if (chosen?.length !== 1) stop("BRIDGE_ERROR", "Onshape did not make this part");
+    return { name: chosen[0].standardContentDescription || "the part", chosen, kinds: [0] };
+  }, count);
 
   act.organizeInstances = async (action, list, mates) => {
     selectionList().reset([]);

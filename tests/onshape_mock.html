@@ -24,8 +24,14 @@ const face=(part,name,z,kind='isPlanarFace')=>({bodyId:part,bodyMetaData:{name},
 const edge=(...a)=>({...face(...a,'isCircle'),edge:true,meshIncrement:{points:[.013,.01,a[2],.01,.013,a[2],.007,.01,a[2]]}});
 const META={JIK:face('JHD','Part 1',.025),JIL:face('JHD','Part 1',0),JIC:face('JHD','Part 1',.01,'isCylinder'),JLG:face('JLD','Part 2',.03),JLH:face('JLD','Part 2',0),JHE:edge('JHD','Part 1',.025),JLE:edge('JLD','Part 2',.03)};
 const studio={bodyComponent:{idToMetaData:META},getEntityBounds:id=>({min:[0,0,META[id].z],max:[.02,.02,META[id].z]})};
-const viewer={getModelViewManagers:()=>({getManager:()=>({getOccurrenceTransform:o=>{const n=inst.find(x=>x.id===o.path[0]);return n&&!mock.blind?new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,...n.at,1]):null}}),modelViewManagers:{a:null,b:{partStudios:{'c1-m9':studio}}}})};
-const assembly={attributes:{elementId:'a1'},collectInstanceNodes:()=>[root,...inst],getAllFeaturesOfTypes:t=>mates.filter(m=>t.includes('mate')).map(m=>({featureId:m.id,occurrence:{path:[]},visible:true})),getNodeModelFromFeatureId:id=>mates.find(m=>m.id===id),isAssembly:()=>true,isPartStudio:()=>false,definition:{assembly:{nodeId:'ROOT'}},getNodeModelFromNodeId:id=>id==='ROOT'?root:inst.find(n=>n.id===id)??mates.find(m=>m.id===id),
+const big={bodyComponent:{idToMetaData:{JLG:face('JLD','Part 2',.06)}},getEntityBounds:()=>({min:[0,0,.06],max:[.04,.04,.06]})};
+const byPath=p=>p.slice(1).reduce((n,id)=>n?.kids?.find(k=>k.id===id),inst.find(n=>n.id===p[0]));
+// A subassembly. The parts inside two copies of it have the same IDs, and only their path tells them apart.
+mock.addSub=id=>{const n=mk(id,`Sub <${id}>`,'',[0,0,0]);n.isAssembly=true;n.isPart=false;const k=mk('K1','Part 2 <1>','JLD',[id==='A1'?.1:.2,0,0]);k.getOccurrencePath=()=>[id,'K1'];k.getOccurrence=()=>({path:[id,'K1']});n.kids=[k];n.children=[{name:'Mate features'},k];inst.push(n);redraw()};
+const viewer={getModelViewManagers:()=>({getManager:()=>({getOccurrenceBounds:o=>{const n=byPath(o.path);return{min:n.at,max:n.at.map(x=>x+.02)}},getOccurrenceDisplayData:o=>{const n=byPath(o.path);return n&&!mock.blind?{fullElementId:{microversionIdAndConfiguration:{configurationParameterIdToValue:n.setup??{}}}}:null},
+  // As in the real page, geometry is found by occurrence: two configurations of one tab differ.
+  getPartStudioDataFromOccurrence:o=>{const n=byPath(o.path);return !n||n.kids?null:n.size==='Large'?big:studio},getOccurrenceTransform:o=>{const n=byPath(o.path);return n&&!mock.blind?new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,...n.at,1]):null}}),modelViewManagers:{a:null,b:{partStudios:{'c1-m9':studio}}}})};
+const assembly={attributes:{elementId:'a1'},collectInstanceNodes:()=>[root,...inst],getAllFeaturesOfTypes:t=>mates.filter(m=>t.includes('mate')).map(m=>({featureId:m.id,occurrence:{path:[]},visible:true})),getNodeModelFromPath:byPath,getNodeModelFromFeatureId:id=>mates.find(m=>m.id===id),isAssembly:()=>true,isPartStudio:()=>false,definition:{assembly:{nodeId:'ROOT'}},getNodeModelFromNodeId:id=>id==='ROOT'?root:inst.find(n=>n.id===id)??mates.find(m=>m.id===id),
   getAssemblyFeature:id=>mates.find(m=>m.id===id),nodesChangedSubject:changed,isOperationInProgressSubject:subject(),computedDataProcessedSubject:subject(),regenErrors:{errors:[]}};
 // ---- part studio ----
 // Features change through Onshape's own functions here. As in the real page: an open feature already shows its draft,
@@ -79,12 +85,29 @@ const rename=m=>{if(m.elementId!=='a1'||m.nodeId!==m.featureId)throw Error('bad 
 const treeList={
   openInsertDialog(){const old=[...inst];setTimeout(()=>{AssemblyService.currentOpenAssemblyDialog={dialogId:'d1',old};$('#pop').replaceChildren(el('<div><span class="ns-dialog-title">Insert parts and assemblies</span></div>'));setTimeout(()=>{group.loaded=true},300)},80);group.loaded=false},
   insertIntoAssembly([x],flags,drag,kinds){if(flags!==0||drag||!AssemblyService.currentOpenAssemblyDialog)throw Error('bad insert');if(mock.failInsert&&--mock.failInsert===0)return Promise.reject(Error('no room'));
-    return new Promise(yes=>setTimeout(()=>{const p=x.insertable;inst.push(mk('I'+seq++,`${p.name} <${inst.filter(i=>i.part===p.deterministicId).length+1}>`,p.deterministicId,[0,0,0]));redraw();yes({})},80))}};
+    return new Promise(yes=>setTimeout(()=>{const p=x.insertable,n=mk('I'+seq++,`${p.name} <${inst.filter(i=>i.part===p.deterministicId).length+1}>`,p.deterministicId,[0,0,0]);if(x.standard)n.isStandardContent=()=>true;const v=x.configuration?.[0];if(v){n.size=v.value;n.setup={[v.parameterId]:{value:v.value}}}inst.push(n);redraw();yes({})},80))}};
 const shut=()=>{$('#pop').replaceChildren();AssemblyService.currentOpenAssemblyDialog=null};
 const AssemblyService={currentOpenAssemblyDialog:null,closeAssemblyInsert:shut,cancelInsertDialog(){inst=this.currentOpenAssemblyDialog.old;shut();redraw()}};
 const item=(name,id,setup)=>({insertable:{name,deterministicId:id},getInsertableName:()=>name,getHasConfigurations:()=>!!setup,getConfigurationForCurrentInsertables:()=>[]});
-const group={loaded:false,getIsLoaded(){return this.loaded},getElementInsertableViewModels:()=>[{...item('Part Studio 1'),getElementId:()=>'c1',getChildViewModels:()=>[item('Part 1','JHD'),item('Part 2','JLD'),item('Twin','JT1'),item('Twin','JT2'),item('Needs setup','JN',true)]},{...item('Part Studio 2'),getElementId:()=>'c2',getChildViewModels:()=>[item('Part 1','JZ1')]}]};
-const SelectItemWidgetService={insertablesGroupsById:{d1:[group]},createInsertableSelection:(insertable,configuration)=>({insertable,configuration})};
+const conf=value=>({parameterId:'List_1',value,clone(){return conf(this.value)}});
+const bracket={insertable:{name:'Part Studio 2',getConfigurationParameters:()=>[{parameterId:'List_1',parameterName:'Size',defaultValue:'d',options:[{option:'d',optionName:'Small'},{option:'Large',optionName:'Large'}]},{parameterId:'q',parameterName:'Gap',defaultValue:1}]},now:[conf('d')],loaded:[conf('d')],isLoadingConfiguration:false,isSelectedConfigurationLoaded:true,
+  getInsertableName:()=>'Part Studio 2',getElementId:()=>'c2',getHasConfigurations:()=>true,getConfigurationForCurrentInsertables(){return this.now},getChildViewModels(){return [{...item('Bracket','JLD'),getHasConfigurations:undefined,getConfigurationForCurrentInsertables:()=>this.loaded}]},
+  setConfiguration(v){this.now=v;this.isLoadingConfiguration=true;this.isSelectedConfigurationLoaded=false;setTimeout(()=>{this.loaded=v;this.isLoadingConfiguration=false;this.isSelectedConfigurationLoaded=true},200)}};
+const group={loaded:false,getIsLoaded(){return this.loaded},getElementInsertableViewModels:()=>[{...item('Part Studio 1'),getElementId:()=>'c1',getChildViewModels:()=>[item('Part 1','JHD'),item('Part 2','JLD'),item('Twin','JT1'),item('Twin','JT2')]},{...item('Part Studio 2'),getElementId:()=>'c2',getChildViewModels:()=>[item('Part 1','JZ1')]},bracket]};
+// ---- standard content: lengths depend on the size, and it starts with what was used last ----
+const answer=v=>({subscribe:o=>{setTimeout(()=>mock.shelfDown?o.error({error:{message:'offline'}}):o.next(v()),30)}});
+const LENGTHS={M3:['8','12'],M4:['12','16']},setting=(id,displayName,defaultValue,parameterValues,more={})=>({parameterId:id,displayName,defaultValue,parameterValues,visible:true,valueFieldType:0,isDrivingConfiguration:true,isCustomParameter:false,...more});
+const solved=p=>{const v=k=>p?.find(x=>x.parameterId===k)?.defaultValue,size=v('SizeId')??'M4',all=LENGTHS[size],len=all.includes(v('LengthId'))?v('LengthId'):all[0];
+  return{parameters:[setting('SizeId','Size',size,Object.keys(LENGTHS)),setting('LengthId','Length',len,all),setting('m1','Material',JSON.stringify({displayName:'Steel'}),['Steel','Brass'].map(displayName=>JSON.stringify({displayName})),{valueFieldType:4,isCustomParameter:true})]}};
+const listeners=new Set();
+const StandardContentService={getHierarchy:({standard,category,types,type})=>answer(()=>({standard:standard?null:['DIN','ISO'],category:category?null:['Bolts & screws','Nuts'],types:types?null:category==='Nuts'?['Hex nuts']:['Hex head','Socket head'],type:type?null:types==='Socket head'?['Cap screw']:['Other'],componentDocumentId:'doc:'+type})),
+  getContentForId:(id,q)=>answer(()=>{if(id!=='doc:Cap screw')throw Error('bad part');return solved(q.parameters)})};
+const shelf={StandardContentService,$rootScope:{$on:(n,f)=>{if(n!=='INSERTABLE_REFERENCES_CHANGED')throw Error(n);listeners.add(f);return()=>listeners.delete(f)}},isInsertingComponentReference:false,componentData:null,
+  minimizeComponentSolveData:parameters=>({parameters}),solveComponent(p){this.isContentLoading=true;setTimeout(()=>{this.componentData=solved(p);this.isContentLoading=false},60)},
+  initializeContent(tab,id){if(tab!=='a1'||id!=='doc:Cap screw')throw Error('bad content');this.componentData=null;this.solveComponent(null)},
+  doInsertInternal(stack){if(stack!==0||!this.isInsertingComponentReference)throw Error('this would wait for a click');const [s,l]=this.componentData.parameters;setTimeout(()=>listeners.forEach(f=>f({},'w',{newSelections:[{insertable:{name:`Cap screw ${s.defaultValue} x ${l.defaultValue}`,deterministicId:'JLD'},standard:true}]})),80)}};
+const scopeTree={$$childHead:{$$childHead:null,$$nextSibling:{ctrl:shelf,$$childHead:null,$$nextSibling:null}}};
+const SelectItemWidgetService={$rootScope:scopeTree,insertablesGroupsById:{d1:[group]},createInsertableSelection:(insertable,configuration)=>({insertable,configuration})};
 // ---- mates ----
 const P=(id,name,type,more={})=>({parameterId:id,parameterName:name,getMessageName:()=>'bsedit.GBTParameterSpec'+type,...more});
 const SPEC={gbtSpec:{featureType:'mate',parameters:[P('mateType','Mate type','Enum',{options:['FASTENED','REVOLUTE'],optionNames:['Fastened','Revolute'],defaultValue:{value:'FASTENED',getMessageName:()=>'bsedit.GBTMParameterEnum'}}),

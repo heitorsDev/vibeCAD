@@ -71,7 +71,7 @@ try:
     r = edit("insert_instance", part="Part 2", count=3); assert r["ok"] and [i["name"] for i in r["instances"]] == ["Part 2 <2>", "Part 2 <3>", "Part 2 <4>"], r; copies = r
     a = tool("get_assembly"); assert a["instances"][1]["position"]["origin"] == [50, 0, 0] and a["instances"][2]["position"]["origin"] == [0, 0, 0], a; ok("several copies in one step, each with its own position")
     for c in copies["instances"][:2]:
-        m = edit("add_mate", first={"instance": c["id"], "item": "JLG"}, second=dict(instance="Part 1 <1>", item=top)); assert m["ok"] and m["instances"][0]["after"]["origin"] == [50, 0, 30] and m["mate"]["connects"][0]["id"] == c["id"], m
+        m = edit("add_mate", first={"instance": c["id"], "item": "JLG"}, second=dict(instance="Part 1 <1>", item=top)); assert m["ok"] and m["instances"][0]["after"]["origin"] == [50, 0, 30] and m["instances"][0]["box"] == {"min": [50, 0, 30], "max": [70, 20, 50]} and m["mate"]["connects"][0]["id"] == c["id"], m
     hole = tool("query_geometry", instance="I1", kind="edge", shape="circle", radius_mm=3)["items"]; assert [(e["id"], e["in_assembly"]["centre"]) for e in hole] == [("JHE", [60, 10, 55])], hole
     m = edit("add_mate", first={"instance": copies["instances"][2]["id"], "item": "JLE", "at": "circle_centre"}, second={"instance": "I1", "item": hole[0], "at": "circle_centre"}); assert m["ok"] and js("mock.point") == 3, m
     u = edit("undo_change", change_id=m["change_id"]); assert u["ok"], u; ok("a copy is fastened to a hole edge found by its radius")
@@ -81,10 +81,44 @@ try:
     r = edit("organize_instances", action="delete", items=[m["id"] for m in a["mates"]]); assert r["ok"] and not tool("get_assembly")["mates"], r; ok("several mates are deleted at once")
     r = edit("insert_instance", part="Part 1"); assert code(r) == "AMBIGUOUS" and {"part": "Part 1", "tab": "Part Studio 2", "tab_id": "c2"} in r["error"]["candidates"], r
     r = edit("insert_instance", part="Part 1", tab="c1"); assert r["ok"], r; u = edit("undo_change", change_id=r["change_id"]); assert u["ok"], u; ok("the tab chooses between parts of one name")
-    for part, want in [("Nope", "NOT_FOUND"), ("Twin", "AMBIGUOUS"), ("Needs setup", "UNSUPPORTED")]:
+    for part, want in [("Nope", "NOT_FOUND"), ("Twin", "AMBIGUOUS"), ("Bracket", "INVALID_PARAMETER")]:
         r = edit("insert_instance", part=part); assert code(r) == want and r["error"]["applied"] is False and not js("!!btTs.injector.AssemblyService.currentOpenAssemblyDialog"), (part, r)
     js("mock.failInsert=2"); r = edit("insert_instance", part="Part 2", count=3); assert code(r) == "BRIDGE_ERROR" and "no room" in r["error"]["message"] and r["error"]["applied"] is False, r
     assert len(tool("get_assembly")["instances"]) == 5; ok("a missing, ambiguous, configured or failed part inserts nothing and closes the panel")
+
+    # ---- configurations ----
+    assert r["error"]["applied"] is False
+    for setup, want in [({"Size": "Huge"}, "INVALID_PARAMETER"), ({"Colour": "Red"}, "NOT_FOUND"), ({"Gap": "2"}, "UNSUPPORTED")]:
+        r = edit("insert_instance", part="Bracket", configuration=setup); assert code(r) == want and r["error"]["applied"] is False, (setup, r)
+    r = edit("insert_instance", part="Part 2", configuration={"Size": "Large"}); assert code(r) == "INVALID_PARAMETER", r; ok("a wrong configuration inserts nothing")
+    large = edit("insert_instance", part="Bracket", configuration={"Size": "Large"}); assert large["ok"] and large["instances"][0]["configuration"] == {"List_1": "Large"}, large
+    small = edit("insert_instance", part="Bracket", configuration={}); assert small["ok"] and small["instances"][0]["configuration"] == {"List_1": "d"}, small
+    tops = [[e["centre"][2] for e in tool("query_geometry", instance=x["instances"][0]["id"], ids=["JLG"])["items"]] for x in (large, small)]; assert tops == [[60], [30]], tops; ok("two configurations of one part have their own geometry")
+    for x in (small, large): u = edit("undo_change", change_id=x["change_id"]); assert u["ok"], u
+
+    # ---- subassemblies ----
+    js("mock.addSub('A1');mock.addSub('A2')"); a = tool("get_assembly"); inner = [(i["id"], i["inside"], i["position"]["origin"][0]) for i in a["instances"] if "inside" in i]
+    assert inner == [("A1.K1", "A1", 100), ("A2.K1", "A2", 200)] and [i["kind"] for i in a["instances"] if i["id"] == "A1"] == ["assembly"], a; ok("the parts inside two copies of a subassembly are told apart")
+    g = tool("query_geometry", instance="A2.K1", ids=["JLG"]); assert g["items"][0]["in_assembly"]["centre"] == [210, 10, 30], g
+    g = tool("query_geometry", instance="A1"); assert code(g) == "INVALID_PARAMETER" and g["error"]["parts"] == [{"id": "A1.K1", "name": "Part 2 <1>"}], g
+    r = edit("organize_instances", answer=None, action="fix", items=["A1.K1"]); assert code(r) == "UNSUPPORTED", r; ok("a part inside is read, but not changed from outside")
+    assert tool("query_geometry", instance="Part 2 <1>", ids=["JLG"])["items"][0]["instance"] == "I2"
+    r = edit("organize_instances", action="delete", items=["A1", "A2"]); assert r["ok"], r
+
+    # ---- standard content ----
+    assert tool("find_standard_part")["standards"] == ["DIN", "ISO"] and tool("find_standard_part", standard="iso")["categories"] == ["Bolts & screws", "Nuts"]
+    f = tool("find_standard_part", standard="ISO", category="Bolts & screws"); assert f["groups"] == [{"group": "Hex head", "parts": ["Other"]}, {"group": "Socket head", "parts": ["Cap screw"]}], f
+    screw = dict(standard="ISO", category="Bolts & screws", group="Socket head", part="Cap screw")
+    f = tool("find_standard_part", **screw, options={"Size": "M3"}); assert [(o["name"], o["value"], o["choices"]) for o in f["options"]] == [("Size", "M3", ["M3", "M4"]), ("Length", "12", ["8", "12"]), ("Material", "Steel", ["Steel", "Brass"])], f; ok("standard content is looked up step by step")
+    for bad, want in [(dict(options={"Size": "M3"}), "INVALID_PARAMETER"), (dict(options={"Size": "M3", "Length": "16"}), "INVALID_PARAMETER"), (dict(options={"Head": "1"}), "NOT_FOUND"), (dict(part="Rivet", options={}), "NOT_FOUND")]:
+        r = edit("insert_standard_part", answer=None, **{**screw, **bad}); assert code(r) == want, (bad, r)
+    ok("a missing or impossible size is refused before asking")
+    r = edit("insert_standard_part", answer="Deny", **screw, options={"Size": "M3", "Length": "12"}); assert code(r) == "DENIED", r
+    r = edit("insert_standard_part", **screw, options={"Length": "12", "Size": "M3"}, count=2); assert r["ok"] and [i["name"] for i in r["instances"]][0].startswith("Cap screw M3 x 12") and len(r["instances"]) == 2 and r["instances"][0]["standard_content"], r
+    u = edit("undo_change", change_id=r["change_id"]); assert u["ok"] and len(tool("get_assembly")["instances"]) == 5 and not js("!!btTs.injector.AssemblyService.currentOpenAssemblyDialog"), u; ok("screws of a chosen size are inserted, and undone")
+    js("mock.shelfDown=true"); assert code(tool("find_standard_part")) == "BRIDGE_ERROR"; js("mock.shelfDown=false")
+    js("mock.blind=true"); a = tool("get_assembly"); assert a["instances"][0]["position"]["unknown"], a; js("mock.blind=false"); ok("a position that is not loaded is unknown, not the origin")
+
     r = edit("organize_instances", action="fix", items=["Part 2 <2>", "I2"]); assert r["ok"] and all(i["fixed"] is True for i in r["instances"]), r
     u = edit("undo_change", change_id=r["change_id"]); assert u["ok"] and not any(i["fixed"] for i in u["instances"]), u; ok("fix several and undo")
     r = edit("organize_instances", action="suppress", items=["I2"]); assert r["ok"] and r["instances"][0]["suppressed"] is True, r
