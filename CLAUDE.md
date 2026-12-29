@@ -29,7 +29,8 @@ Gives coding agents live context from Onshape, and tools to edit the model with 
 
 ```bash
 cargo test
-cargo build --release && python3 tests/mock_e2e.py   # real headless Chromium, mock Onshape page
+cargo build --release && python3 tests/all_e2e.py    # everything below, several at a time
+python3 tests/mock_e2e.py                            # real headless Chromium, mock Onshape page
 python3 tests/gate_e2e.py                            # approvals and undo
 python3 tests/session_e2e.py                         # sign-in survives restarts
 python3 tests/terminal_e2e.py                        # terminal, inline box and style, with a fake agent (add a folder for screenshots)
