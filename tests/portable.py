@@ -32,9 +32,10 @@ def alive(pid):
     return waiting
 
 def settled(run):
-    """The revision, once news of the last change has arrived. A slow computer can deliver it late."""
-    now, since = run("status")["revision"], time.time()
-    while time.time() - since < 0.3:
-        time.sleep(0.05); new = run("status")["revision"]
+    """The revision, once news of the last change has arrived. The page looks for changes every 500 ms.
+    Its first report can come before it has a title, so this also belongs after a start."""
+    now, since = run("status").get("revision"), time.time()
+    while time.time() - since < 0.7:
+        time.sleep(0.05); new = run("status").get("revision")
         if new != now: now, since = new, time.time()
     return now

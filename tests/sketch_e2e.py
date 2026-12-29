@@ -38,6 +38,7 @@ daemon = subprocess.Popen([BIN, "start", f"http://127.0.0.1:{srv.server_port}/do
 try:
     end = time.time() + 15
     while not run("status").get("available") and time.time() < end: time.sleep(0.1)
+    portable.settled(run)
     plate = {"key": "plate", "shape": "rectangle", "corner": [0, 0], "width": "60 mm", "height": "40 mm"}
     hole = {"key": "hole", "shape": "circle", "center": [30, 20], "diameter": "12 mm"}
 

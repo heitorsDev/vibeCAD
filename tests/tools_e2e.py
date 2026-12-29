@@ -42,6 +42,7 @@ daemon = subprocess.Popen([BIN, "start", f"http://127.0.0.1:{srv.server_port}/do
 try:
     end = time.time() + 15
     while not run("status").get("available") and time.time() < end: time.sleep(0.1)
+    portable.settled(run)
 
     # ---- reading ----
     a = tool("get_assembly"); assert a["ok"] and [i["name"] for i in a["instances"]] == ["Part 1 <1>", "Part 2 <1>"], a

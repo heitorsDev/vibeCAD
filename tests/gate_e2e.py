@@ -47,6 +47,7 @@ daemon = subprocess.Popen([BIN, "start", url], env=env)
 try:
     end = time.time() + 15
     while not run("status").get("available") and time.time() < end: time.sleep(0.1)
+    portable.settled(run)
     r = tool("edit_feature", to=2); assert r["error"]["code"] == "STALE_STATE", r; ok("an edit without a revision is refused")
     r = asked("Deny", to=2); assert r["error"]["code"] == "DENIED" and page()["applied"] == 0; ok("deny changes nothing")
     r = asked("Allow once", to=2); assert r["ok"] and page()["depth"] == 2, r; ok("allow once applies it")
@@ -75,6 +76,7 @@ try:
     open(T + "/config/permissions.toml", "w").write('[permissions]\nmode="accept-edits"\nallow=["*"]\n')
     daemon = subprocess.Popen([BIN, "start", url], env=env); end = time.time() + 15
     while not run("status").get("available") and time.time() < end: time.sleep(0.1)
+    portable.settled(run)
     r = asked("Deny", to=7); assert r["error"]["code"] == "DENIED"; ok("a rules file edited behind your back is not trusted")
     # ---- the user's own rules ----
     ctx = pathlib.Path(T + "/config/context"); assert "Do not choose for me" in (ctx / "CLAUDE.md").read_text() and (ctx / "app.md").exists(); ok("the global rules exist by default")

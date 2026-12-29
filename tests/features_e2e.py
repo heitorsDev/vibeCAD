@@ -75,6 +75,7 @@ daemon = subprocess.Popen([BIN, "start", f"http://127.0.0.1:{srv.server_port}/do
 try:
     end = time.time() + 15
     while not run("status").get("available") and time.time() < end: time.sleep(0.1)
+    portable.settled(run)
 
     m = tool("get_model"); assert m["ok"], m
     names = lambda: [f["name"] for f in tool("get_model")["features"]]
