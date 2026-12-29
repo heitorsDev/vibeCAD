@@ -1,5 +1,5 @@
 """What the end-to-end tests need to do differently on Windows."""
-import ctypes, json, os, pathlib, socket, subprocess
+import ctypes, json, os, pathlib, socket, subprocess, time
 
 WINDOWS = os.name == "nt"
 
@@ -30,3 +30,11 @@ def alive(pid):
     if not h: return False
     waiting = k.WaitForSingleObject(ctypes.c_void_p(h), 0) == 0x102; k.CloseHandle(ctypes.c_void_p(h))
     return waiting
+
+def settled(run):
+    """The revision, once news of the last change has arrived. A slow computer can deliver it late."""
+    now, since = run("status")["revision"], time.time()
+    while time.time() - since < 0.3:
+        time.sleep(0.05); new = run("status")["revision"]
+        if new != now: now, since = new, time.time()
+    return now

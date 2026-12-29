@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """End-to-end test of approvals: real Chromium, real clicks on the approval card, fake tools in the page."""
 import http.server, json, os, pathlib, subprocess, tempfile, threading, time
+import portable
 BIN = pathlib.Path(__file__).resolve().parent.parent / "target/release/vibecad"
 PAGE = """<!doctype html><title>Doc A | Part Studio 1</title><nav class="navbar fixed-top"></nav><body style="height:900px"><script>
 const subject=()=>{const f=new Set();return{subscribe(g){f.add(g);return{unsubscribe:()=>f.delete(g)}},fire(v){f.forEach(g=>g(v))}}};
@@ -28,7 +29,7 @@ env = {**os.environ, "VIBECAD_TEST_HOST": "127.0.0.1", "VIBECAD_HEADLESS": "1", 
        "VIBECAD_PROFILE": T + "/profile", "VIBECAD_CONFIG": T + "/config"}
 def run(*a, cwd=T): return json.loads(subprocess.run([BIN, *a], env=env, capture_output=True, text=True, cwd=cwd).stdout or "{}")
 def ok(name): print("ok  ", name)
-rev = lambda: run("status")["revision"]
+rev = lambda: portable.settled(run)
 def tool(name, cwd=T, **a): return run("tool", name, json.dumps(a), cwd=cwd)
 def press(label, limit=6):
     end = time.time() + limit

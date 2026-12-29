@@ -2,6 +2,7 @@
 """edit_sketch end to end: real Chromium, the real gate and page code, against a stand-in for Onshape's own sketch
 functions. It cannot show that Onshape itself behaves like the stand-in."""
 import http.server, json, os, pathlib, subprocess, tempfile, threading, time
+import portable
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BIN, PAGE = ROOT / "target/release/vibecad", (ROOT / "tests/sketch_mock.html").read_bytes()
 class H(http.server.BaseHTTPRequestHandler):
@@ -24,7 +25,7 @@ def press(label):
         time.sleep(0.1)
     raise SystemExit(f"FAIL: no button {label!r}")
 def edit(tool_name, answer="Allow once", **a):
-    out = {}; a["revision"] = run("status")["revision"]
+    out = {}; a["revision"] = portable.settled(run)
     th = threading.Thread(target=lambda: out.update(tool(tool_name, **a))); th.start()
     if answer:
         try: press(answer)
