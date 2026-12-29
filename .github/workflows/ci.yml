@@ -31,6 +31,14 @@ jobs:
         with:
           node-version: "22"
       - run: rustup target add ${{ matrix.target }}
+      - id: rust
+        run: echo "version=$(rustc -V | cut -d' ' -f2)" >> "${GITHUB_OUTPUT}"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ matrix.target }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
       - run: cargo test --locked
       - name: test the version rule
         run: node --test "src/**/*.test.ts"
@@ -45,13 +53,7 @@ jobs:
           VIBECAD_CHROMIUM: ${{ runner.os == 'Linux' && 'google-chrome-stable' || '' }}
         run: |
           [ -n "${VIBECAD_CHROMIUM}" ] || unset VIBECAD_CHROMIUM
-          failed=0
-          for t in mock gate session terminal tools features sketch; do
-            echo "::group::${t}"
-            python tests/${t}_e2e.py || { failed=1; echo "::error::${t}_e2e.py failed"; }
-            echo "::endgroup::"
-          done
-          exit ${failed}
+          python tests/all_e2e.py
       - name: install from the package
         if: runner.os == 'Linux'
         run: |
