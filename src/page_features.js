@@ -163,7 +163,7 @@
     try {
       const groups = () => attempt(() => widget.insertablesGroupsById[panel().dialogId].filter((g) => g.getIsLoaded()), []);
       const offered = () => groups().flatMap((g) => g.getElementInsertableViewModels().flatMap((e) => [
-        ...(isAssemblyTab(e.getElementId()) ? [{ g, v: e, e }] : []), ...(e.getChildViewModels() ?? []).filter((v) => v.insertable?.deterministicId).map((v) => ({ g, v, e }))]))
+        ...(__OSB_PENDING__ && isAssemblyTab(e.getElementId()) ? [{ g, v: e, e }] : []), ...(e.getChildViewModels() ?? []).filter((v) => v.insertable?.deterministicId).map((v) => ({ g, v, e }))]))
         .map((x) => ({ ...x, name: x.v.getInsertableName().trim(), tab: tabName(x.e.getElementId()), tab_id: x.e.getElementId() }));
       const matches = () => offered().filter((x) => x.name === name.trim() && (tab === undefined || x.tab === tab || x.tab_id === tab));
       let last = -1;

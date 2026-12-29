@@ -341,7 +341,6 @@
 
   read.query_geometry = (a) => {
     if (a.instance === undefined) { need("Part Studio"); return query_geometry(a); }
-    if (!__OSB_PENDING__) stop("UNSUPPORTED", "Reading the geometry of an instance has not been checked in real Onshape yet");
     need("Assembly");
     if (a.part || a.feature) stop("INVALID_PARAMETER", "With an instance, part and feature do not apply");
     const n = findInstance(a.instance), id = idOf(n);

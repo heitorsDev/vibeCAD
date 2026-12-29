@@ -245,7 +245,7 @@ Edits accept `preview: true`: vibeCAD sets the values in the open feature, repor
 
 **What works this way.** `edit_sketch`, `edit_feature`, `add_feature`, `organize_features` and undo. All were **run in real Onshape** as whole tools on 2026-12-28 (client 1.225), with no click or key sent: numbers, options, checkboxes, text and geometry, preview, cancel, failed changes, custom features, suppress, rename, rollback, and both vibeCAD's undo and Onshape's own. Onshape often announces no change after such an edit, so vibeCAD raises the revision itself. An edit takes about 2 to 10 seconds, mostly waiting for confirmation.
 
-**Assemblies: converted, Open.** `get_assembly`, `insert_instance`, `add_mate` and `organize_instances` now use Onshape's functions and send no input. They passed only on a mock, so they stay off. Insert opens Onshape's Insert panel for a moment, because the list of parts exists only there, but nothing in it is clicked or filled in.
+**Assemblies.** `get_assembly`, `insert_instance`, `add_mate` and `organize_instances` **ran in real Onshape** on 2026-12-28 with no click or key sent: inserting three copies in one step, fastening each to a hole edge with the points meeting within 0.01 mm, preview, undo, and the instance list. Those runs called plan and apply directly; the permission card was tested on the mock. Insert opens Onshape's Insert panel for a moment, because the list of parts exists only there, but nothing in it is clicked or filled in. A mate takes about 8 seconds. Undoing a mate leaves the parts where it put them.
 
 **Still to convert.** `render_view` turns the view with keys, and the FeatureScript and tab tools that change something click and type. That code is kept apart in `page_ui.js`. When it is all replaced, the code that sends input is deleted.
 
@@ -319,15 +319,15 @@ Sprocket, Assembly mirror, Auto Layout, Belt Gen, Chain Gen, Pocket, Spring, C2C
 
 | Need | Types or command | Status |
 |---|---|---|
-| Read instances, positions and mates | `get_assembly` | Built, off. Open: lists and positions, also of several copies of one part, come from functions not run live |
-| Insert parts and assemblies, several copies at once | Onshape's insert function | `insert_instance`: Built, off. Open. Of this document, without a configuration |
+| Read instances, positions and mates | `get_assembly` | Tested, also with several copies of one part |
+| Insert parts, several copies at once | Onshape's insert function | `insert_instance`: Tested. Of this document, without a configuration. Inserting an assembly is Open, and off |
 | Insert from other documents, standard content | Same dialog | Seen |
-| Mates (fastened and other types) | `mate` | `add_mate`: Built, off. Open since it no longer clicks |
-| Mate inputs chosen by reference | Point given to the open mate dialog | Tested by hand with face centres. Hole edges (`circle_centre`) and other points Open |
-| Offsets and limits | `mate` parameters | `add_mate`: Built, off. Open |
+| Mates (fastened and other types) | `mate` | `add_mate`: fastened, slider and cylindrical Tested. Other types Open, and refused |
+| Mate inputs chosen by reference | Point given to the open mate dialog | Tested: `face_centre`, `circle_centre`, `axis_top`, `axis_middle`. `edge_midpoint`, `vertex` and `axis_bottom` Open, and refused |
+| Offsets and limits | `mate` parameters | Built, off. Open |
 | Other mates | `geometryMate` `widthMate` `mateGroup` `mateRelation` `mateConnector` | Seen |
 | Repeated parts | `pattern` `replicate` `assemblyMirror` `derivedAssemblyMirror` | Seen |
-| Fix, suppress, hide, rename, delete | Onshape's commands for instances and mates | `organize_instances`: Built, off. Open. Hide is refused unless another instance is hidden, because Onshape's number for "hidden" is not known yet |
+| Fix, suppress, hide, delete | Onshape's commands for instances and mates | `organize_instances`: Tested. Mates can be suppressed, renamed and deleted. Onshape names an instance after its part, so it cannot be renamed |
 | Replace, subassemblies | `replace`, tree commands | Seen |
 | Move a part freely | Drag handles | Open |
 | Check interference | `CHECK_INTERFERENCES` | Seen |

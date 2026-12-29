@@ -112,9 +112,10 @@
   // ---- mates ----
   // Onshape's inference codes. Only "tried" ones have been used in a real mate.
   const POINTS = {
-    face_centre: { code: 2, on: ["face"], tried: true }, circle_centre: { code: 3, on: ["edge"] }, edge_midpoint: { code: 4, on: ["edge"] },
-    axis_top: { code: 5, on: ["face"] }, axis_middle: { code: 6, on: ["face"] }, axis_bottom: { code: 7, on: ["face"] }, vertex: { code: 1, on: ["vertex"] },
+    face_centre: { code: 2, on: ["face"], tried: true }, circle_centre: { code: 3, on: ["edge"], tried: true }, edge_midpoint: { code: 4, on: ["edge"] },
+    axis_top: { code: 5, on: ["face"], tried: true }, axis_middle: { code: 6, on: ["face"], tried: true }, axis_bottom: { code: 7, on: ["face"] }, vertex: { code: 1, on: ["vertex"] },
   };
+  const TRIED_TYPES = ["FASTENED", "SLIDER", "CYLINDRICAL"]; // added and undone in real Onshape
   function side(x, label) {
     if (!x || typeof x !== "object") stop("INVALID_PARAMETER", `${label} needs an instance and an item`);
     const n = findInstance(x.instance);
@@ -122,7 +123,7 @@
     const { id, e } = within(n, () => { const id = resolve(x.item, label); return { id, e: entity(id) }; });
     const at = x.at ?? "face_centre", p = POINTS[at] ?? stop("INVALID_PARAMETER", `${label}.at must be one of ${Object.keys(POINTS).join(", ")}`);
     if (!p.on.includes(e.kind)) stop("INVALID_PARAMETER", `${label}: ${at} needs a ${p.on.join(" or ")}, but ${id} is a ${e.kind ?? "thing of unknown kind"}`);
-    if (!p.tried && !__OSB_PENDING__) stop("UNSUPPORTED", `${at} has not been checked in real Onshape yet. Use a face centre, or ask the user to add the mate.`);
+    if (!p.tried && !__OSB_PENDING__) stop("UNSUPPORTED", `${at} has not been checked in real Onshape yet. Use one of ${Object.keys(POINTS).filter((k) => POINTS[k].tried).join(", ")}, or ask the user to add the mate.`);
     return { n, id, code: p.code, text: `${at.replace("_", " ")} of ${e.shape ?? ""} ${e.kind} ${id} on ${instanceName(n)}` };
   }
   plans.add_mate = ({ type = "FASTENED", first, second, parameters = {} }) => {
@@ -131,6 +132,8 @@
     const sides = [side(first, "first"), side(second, "second")];
     if (idOf(sides[0].n) === idOf(sides[1].n)) stop("INVALID_PARAMETER", "A mate needs two different instances");
     if (!parameters || typeof parameters !== "object" || Array.isArray(parameters)) stop("INVALID_PARAMETER", "parameters must be an object of id: value");
+    if (!__OSB_PENDING__ && g.parameters.find((p) => p.parameterId === "mateType")?.options.includes(type) && !TRIED_TYPES.includes(type)) stop("UNSUPPORTED", `${type} mates have not been checked in real Onshape yet. Use one of ${TRIED_TYPES.join(", ")}, or ask the user to add it.`);
+    if (!__OSB_PENDING__ && Object.keys(parameters).length) stop("UNSUPPORTED", "Offsets, limits and other mate parameters have not been checked in real Onshape yet");
     for (const k of Object.keys(parameters)) {
       const p = g.parameters.find((x) => x.parameterId === k);
       if (k === "mateType" || (p && paramKind(p) === "geometry")) stop("INVALID_PARAMETER", `Set ${k} with type, first and second`);
