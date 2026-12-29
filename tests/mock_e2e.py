@@ -98,7 +98,8 @@ try:
     n = len(commands); tell("flaky"); end = time.time() + 14
     while len(app_loads) < 4 and time.time() < end: time.sleep(0.1)
     time.sleep(3); assert len(app_loads) == 4, f"app script requested {len(app_loads)} times"; ok("white page retries until it loads, then stops")
-    run("stop"); daemon.wait(10); daemon = subprocess.Popen([BIN, "start", url], env=env); until(lambda s: s.get("available"), "restart"); ok("restart")
+    run("stop"); daemon.wait(10); n = len(commands); daemon = subprocess.Popen([BIN, "start", url], env=env)
+    until(lambda s: len(commands) > n and s.get("available") and s["target"]["tab_type"], "restart"); time.sleep(0.5); ok("restart")
     tell("leave"); until(lambda s: not s["available"], "forgets the page after leaving Onshape"); ok("leaving Onshape stops reading")
 finally:
     run("stop")

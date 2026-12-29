@@ -1,15 +1,15 @@
 //! The app was once called onshape-bridge. Its folders move to the new name once, so the sign-in,
 //! settings and rules are kept.
+use crate::platform;
 use std::fs;
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 
 const OLD: &str = "onshape-bridge";
 const NEW: &str = "vibecad";
 
 pub fn adopt() -> Result<(), String> {
-    let Some(home) = std::env::var_os("HOME") else { return Ok(()) };
-    let running = std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|d| UnixStream::connect(Path::new(&d).join(OLD).join("daemon.sock")).is_ok());
+    let Some(home) = platform::home() else { return Ok(()) };
+    let running = std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|d| platform::Stream::connect(Path::new(&d).join(OLD).join("daemon.sock")).is_ok());
     move_all(Path::new(&home), running)
 }
 

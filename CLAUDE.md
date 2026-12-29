@@ -10,6 +10,21 @@ Gives coding agents live context from Onshape, and tools to edit the model with 
 - Run the checks below before committing code. Do not commit a failing state.
 - This repo belongs to the `heitorsDev` account. Its git identity and credentials are set in the local git config; do not change the global ones.
 
+## Releases
+
+`main` is reached through a pull request. The branch prefix alone decides the version, counted from the latest `vX.Y.Z` tag:
+
+| Branch merged into `main` | Release |
+|---|---|
+| `fix/*` | patch |
+| `feat/*` | minor |
+| `release/*` | major |
+| anything else | none |
+
+- `ci.yml` is the merge gate, on Linux and Windows. `release.yml` builds both programs, then tags and publishes them. A failed build publishes nothing.
+- Never create tags or releases by hand, and never bump `version` in `Cargo.toml` or `plugin.json`: `scripts/package.sh` writes it while building.
+- The rule is `src/release/next-version.ts`, taken unchanged from `heitorsdev-template`, like `bin/next-version.ts` and `scripts/verify-release.sh`. Before changing any of them or `release.yml`, run `node --test "src/**/*.test.ts"` and `scripts/verify-release.sh`.
+
 ## Checks
 
 ```bash
@@ -25,7 +40,11 @@ python3 tests/sketch_e2e.py                          # edit_sketch, on a stand-i
 
 `./install.sh` installs the binary, launcher entry and Claude Code plugin. A running window keeps the old version until it is reopened.
 
+The tests also run on Windows, with Node for the fake agent. Set `PYTHONUTF8=1` there.
+
 ## Rules
+
+- Everything that differs between Linux and Windows is in `src/platform/`. Both files offer the same functions.
 
 - **Context, not buttons.** No tool may click, type, open menus or fill in dialogs. Change the model by calling Onshape's own page functions with structured values, then verify by reading again. `render_view` and the pending FeatureScript and tab tools still send input, from `src/page_ui.js`, and are being converted: do not add to that.
 - Never invent a function name. Use only functions seen in the live page.

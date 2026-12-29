@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """End-to-end test of approvals: real Chromium, real clicks on the approval card, fake tools in the page."""
 import http.server, json, os, pathlib, subprocess, tempfile, threading, time
+import portable
 BIN = pathlib.Path(__file__).resolve().parent.parent / "target/release/vibecad"
 PAGE = """<!doctype html><title>Doc A | Part Studio 1</title><nav class="navbar fixed-top"></nav><body style="height:900px"><script>
 const subject=()=>{const f=new Set();return{subscribe(g){f.add(g);return{unsubscribe:()=>f.delete(g)}},fire(v){f.forEach(g=>g(v))}}};
@@ -28,7 +29,7 @@ env = {**os.environ, "VIBECAD_TEST_HOST": "127.0.0.1", "VIBECAD_HEADLESS": "1", 
        "VIBECAD_PROFILE": T + "/profile", "VIBECAD_CONFIG": T + "/config"}
 def run(*a, cwd=T): return json.loads(subprocess.run([BIN, *a], env=env, capture_output=True, text=True, cwd=cwd).stdout or "{}")
 def ok(name): print("ok  ", name)
-rev = lambda: run("status")["revision"]
+rev = lambda: portable.settled(run)
 def tool(name, cwd=T, **a): return run("tool", name, json.dumps(a), cwd=cwd)
 def press(label, limit=6):
     end = time.time() + limit
@@ -46,6 +47,7 @@ daemon = subprocess.Popen([BIN, "start", url], env=env)
 try:
     end = time.time() + 15
     while not run("status").get("available") and time.time() < end: time.sleep(0.1)
+    portable.settled(run)
     r = tool("edit_feature", to=2); assert r["error"]["code"] == "STALE_STATE", r; ok("an edit without a revision is refused")
     r = asked("Deny", to=2); assert r["error"]["code"] == "DENIED" and page()["applied"] == 0; ok("deny changes nothing")
     r = asked("Allow once", to=2); assert r["ok"] and page()["depth"] == 2, r; ok("allow once applies it")
@@ -74,6 +76,7 @@ try:
     open(T + "/config/permissions.toml", "w").write('[permissions]\nmode="accept-edits"\nallow=["*"]\n')
     daemon = subprocess.Popen([BIN, "start", url], env=env); end = time.time() + 15
     while not run("status").get("available") and time.time() < end: time.sleep(0.1)
+    portable.settled(run)
     r = asked("Deny", to=7); assert r["error"]["code"] == "DENIED"; ok("a rules file edited behind your back is not trusted")
     # ---- the user's own rules ----
     ctx = pathlib.Path(T + "/config/context"); assert "Do not choose for me" in (ctx / "CLAUDE.md").read_text() and (ctx / "app.md").exists(); ok("the global rules exist by default")

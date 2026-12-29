@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """End-to-end test of the terminal, the inline box and the style: real Chromium (headless), mock page, fake agent."""
-import base64, http.server, json, os, pathlib, signal, socket, subprocess, sys, tempfile, threading, time
+import base64, http.server, json, os, pathlib, subprocess, sys, tempfile, threading, time
+import portable
+from portable import alive
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BIN = ROOT / "target/release/vibecad"
@@ -30,8 +32,7 @@ threading.Thread(target=srv.serve_forever, daemon=True).start()
 tmp = tempfile.TemporaryDirectory(prefix="osb-", ignore_cleanup_errors=True); T = tmp.name
 for d in ["run", "bin", "cfg", "claude"]: os.mkdir(f"{T}/{d}")
 # A full-screen program in raw mode: logs what it gets, and shows its size.
-FAKE = f"""#!/usr/bin/env python3
-import json, os, shutil, signal, sys, tty
+FAKE = f"""import json, os, shutil, signal, sys, tty
 log = open({T + '/log'!r}, "a", buffering=1); say = lambda **v: log.write(json.dumps(v) + "\\n")
 say(pid=os.getpid(), args=sys.argv[1:], cwd=os.getcwd(), tty=os.isatty(0), leaked=[k for k in os.environ if k == "CLAUDECODE"])
 def draw(*_):
@@ -44,20 +45,30 @@ while data := os.read(0, 65536):
     elif data == b"q": sys.exit(3)
     else: os.write(1, data.replace(b"\\x1b", b"^"))
 """
-pathlib.Path(f"{T}/bin/fake").write_text(FAKE); os.chmod(f"{T}/bin/fake", 0o755)
+# The same program for Windows, where Python has no raw terminals.
+NODE = """const fs = require("fs"), say = (v) => fs.appendFileSync(LOG, JSON.stringify(v) + "\\n");
+say({ pid: process.pid, args: process.argv.slice(2), cwd: process.cwd(), tty: !!process.stdin.isTTY, leaked: Object.keys(process.env).filter((k) => k === "CLAUDECODE") });
+const draw = () => { const s = [process.stdout.columns, process.stdout.rows]; say({ size: s }); process.stdout.write(`\\x1b[2J\\x1b[HFAKE ${s[0]}x${s[1]}\\r\\n`); };
+process.stdout.on("resize", draw); process.stdin.setRawMode(true); draw();
+process.stdin.on("data", (d) => {
+  const t = d.toString(); say({ got: t });
+  if (t === "m") process.stdout.write("\\r\\nAllow?\\r\\n\u276f 1. Yes\\r\\n  2. No\\r\\n");
+  else if (t === "c") draw();
+  else if (t === "q") process.exit(3);
+  else process.stdout.write(t.replaceAll("\\x1b", "^"));
+});
+""".replace("LOG", json.dumps(T + "/log"))
+AGENT = portable.install(f"{T}/bin", "fake", FAKE, NODE)
 pathlib.Path(f"{T}/log").touch()
 env = {**os.environ, "VIBECAD_TEST_HOST": "127.0.0.1", "VIBECAD_HEADLESS": "1", "VIBECAD_RUNTIME": f"{T}/run", "VIBECAD_CONFIG": f"{T}/cfg",
-       "VIBECAD_PROFILE": f"{T}/data/profile", "VIBECAD_CLAUDE": f"{T}/bin/fake", "VIBECAD_CODEX": f"{T}/bin/fake", "CLAUDECODE": "1", "CLAUDE_CONFIG_DIR": f"{T}/claude"}
+       "VIBECAD_PROFILE": f"{T}/data/profile", "VIBECAD_CLAUDE": AGENT, "VIBECAD_CODEX": AGENT, "CLAUDECODE": "1", "CLAUDE_CONFIG_DIR": f"{T}/claude"}
 env.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
 url = f"http://127.0.0.1:{srv.server_port}/documents/aaa/w/bbb/e/ccc"
 run = lambda *a: subprocess.run([BIN, *a], env=env, capture_output=True, text=True)
 def ok(name): print("ok  ", name)
 
-def raw(line):
-    s = socket.socket(socket.AF_UNIX); s.settimeout(15); s.connect(f"{T}/run/vibecad/daemon.sock")
-    s.sendall(line.encode() + b"\n"); return json.loads(s.makefile().readline())
 def cdp(method, **params):
-    r = raw("test_cdp " + json.dumps({"method": method, "params": params}))
+    r = portable.daemon(BIN, env, f"{T}/run", method, params)
     if "error" in r: raise RuntimeError(r["error"])
     return r["result"]
 def page(js):
@@ -111,12 +122,9 @@ enter = lambda: key("Enter", "Enter", 13, text="\r"); escape = lambda: key("Esca
 def shot(name):
     if len(sys.argv) > 1: pathlib.Path(sys.argv[1], name + ".png").write_bytes(base64.b64decode(cdp("Page.captureScreenshot")["data"]))
 def size(w, h=720): cdp("Emulation.setDeviceMetricsOverride", width=w, height=h, deviceScaleFactor=1, mobile=False); time.sleep(0.3)
-log = lambda: [json.loads(l) for l in open(f"{T}/log")]
+log = lambda: [json.loads(l) for l in open(f"{T}/log", encoding="utf-8")]
 got = lambda: "".join(e.get("got", "") for e in log())
 starts = lambda: [e for e in log() if "pid" in e]
-def alive(pid):
-    try: return pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
-    except OSError: return False
 def screen(): return on(find("xterm-rows"), "return this.innerText") if find("xterm-rows") else ""
 def right(sel): return page(f"innerWidth-document.querySelector('{sel}').getBoundingClientRect().right")
 def css(sel, prop): return page(f"getComputedStyle(document.querySelector('{sel}')).{prop}")
@@ -148,7 +156,7 @@ try:
     click("Agent"); until(lambda: shown(find("side")), "terminal opens")
     until(lambda: right(".os-content-container") == 460 and right(".navbar") == 460, "Onshape makes room"); ok("Onshape makes room for the terminal")
     click("Claude Code"); until(lambda: "FAKE" in screen(), "the program shows"); s = starts()[0]
-    assert s["tty"] and not s["leaked"] and s["cwd"].endswith("/data/workspace") and "--mcp-config" in s["args"], s; ok("a real terminal, in its own folder, with vibeCAD's tools")
+    assert s["tty"] and not s["leaked"] and s["cwd"].replace("\\", "/").endswith("/data/workspace") and "--mcp-config" in s["args"], s; ok("a real terminal, in its own folder, with vibeCAD's tools")
     cols = [e["size"] for e in log() if "size" in e][-1][0]; assert 45 < cols < 75, cols; shot("terminal")
     page("seen.length=0"); time.sleep(0.3); type_("hello world"); enter(); key("c", "KeyC", 67, 2)
     until(lambda: got().endswith("hello world\r\x03"), "keys arrive"); assert "hello world" in screen()
@@ -190,5 +198,5 @@ try:
     click("Claude Code"); until(lambda: len(starts()) == 4, "starts"); daemon.kill(); daemon.wait(); until(lambda: not alive(starts()[3]["pid"]), "dies with vibeCAD"); ok("a killed bridge leaves no program behind")
 finally:
     run("stop"); daemon.poll() is None and daemon.kill()
-    subprocess.run(["pkill", "-f", f"user-data-dir={T}/data/profile"])
+    if not portable.WINDOWS: subprocess.run(["pkill", "-f", f"user-data-dir={T}/data/profile"])
 print("all passed")

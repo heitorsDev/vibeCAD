@@ -33,7 +33,7 @@ You ──► Chromium app window (dedicated profile) ── Onshape
    Claude Code / Claude Desktop / Codex / agent spawned from the panel
 ```
 
-- **Window:** the installed Chromium in `--app` mode, launched by the daemon with `--remote-debugging-pipe` and its own profile. You sign in yourself; vibeCAD never handles passwords.
+- **Window:** the installed Chromium in `--app` mode, launched by the daemon with `--remote-debugging-pipe` and its own profile. On Windows it is Chrome or Edge. You sign in yourself; vibeCAD never handles passwords.
 - **Page adapter:** a small injected script. It is the only code that knows Onshape's internals.
 - **Daemon:** owns state, edits, verification and the change log. All agents share it, and edits run one at a time.
 - **Header (built):** a bar above Onshape with the on/off switch, what agents can see, when an agent last read it, Documents and Reload. Off stops all reading and is remembered between runs. It runs isolated from Onshape's scripts, and only real clicks count. If a network change leaves a white page, it reloads automatically, up to 5 times in 2 minutes.
@@ -44,7 +44,7 @@ You ──► Chromium app window (dedicated profile) ── Onshape
 
 ### Agent terminal
 
-`src/terminal.rs` runs the program in a pseudo-terminal, and `src/terminal.js` shows it with xterm.js (`vendor/xterm`, MIT). It is the ordinary program, with your settings, sign-in, tools and permission prompts.
+`src/terminal.rs` runs the program in a pseudo-terminal (ConPTY on Windows), and `src/terminal.js` shows it with xterm.js (`vendor/xterm`, MIT). It is the ordinary program, with your settings, sign-in, tools and permission prompts.
 
 - **Tools:** Claude Code gets vibeCAD through the plugin, or through `--mcp-config` if the plugin is missing. Codex gets it through `-c mcp_servers.onshape…`. Onshape edits still go through vibeCAD's own approval.
 - **Folder:** `workspace` in vibeCAD's data folder, or `folder` in `style.json`.
@@ -52,6 +52,7 @@ You ──► Chromium app window (dedicated profile) ── Onshape
 - **Never answers for you:** if the terminal shows a menu or a question, the box refuses to send, because Enter would choose an answer. This is recognised from the text on screen, so an unknown kind of question could be missed.
 - **Who can type:** only trusted keys and clicks in the header's isolated world. There is no socket command, MCP tool or page function for it. The page sees none of the keys. Control characters are removed from document names before they are pasted.
 - **Lifetime:** survives reloads, tab changes and Hide. Ends with End, or with vibeCAD.
+- **First in line:** the page sees no keys because vibeCAD listens before any page script. If a page script was there first, as can happen when the window opens, the page is reloaded once.
 - **Open:** while an agent edits, Onshape has the feature open. If you type in Onshape at that moment, your keys can land in it.
 
 ### Style

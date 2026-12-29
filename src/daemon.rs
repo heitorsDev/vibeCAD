@@ -1,13 +1,12 @@
 //! Holds the latest state of each Onshape page and answers local clients.
 use crate::browser::{self, Pipe};
 use crate::gate::Gate;
+use crate::platform::{self, Listener, Stream};
 use crate::terminal::Terminal;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -19,6 +18,9 @@ const MORE_TOOLS: &str = concat!(include_str!("page_features.js"), include_str!(
 /// Everything drawn around Onshape, as one script. Each part checks that it is on an allowed page.
 const HEADER: &str = concat!("(() => {\n\"use strict\";\nif (window !== window.top || window.__osbHeader) return;\nconst allowed = __OSB_HOSTS__, host = location.hostname;\n",
     "if (!allowed.some((h) => host === h || host.endsWith(\".\" + h))) return;\n",
+    // The first page can load before we are attached. Its scripts would then get keys typed in the terminal
+    // before we do, so it loads again, with us first.
+    "if (document.scripts.length) { document.documentElement.setAttribute(\"data-vibecad-reload\", \"\"); location.reload(); return; }\n",
     include_str!("look.js"), include_str!("header.js"), include_str!("../vendor/xterm/xterm.js"), "\n;",
     include_str!("../vendor/xterm/addon-fit.js"), "\n;", include_str!("terminal.js"), "})();");
 const TERMINAL_CSS: &str = include_str!("../vendor/xterm/xterm.css");
@@ -62,12 +64,7 @@ pub fn now_ms() -> u64 {
 }
 
 fn private_dir(path: &Path) -> Result<(), String> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(path)
-        .and_then(|_| fs::set_permissions(path, fs::Permissions::from_mode(0o700)))
-        .map_err(|e| format!("cannot prepare {}: {e}", path.display()))
+    platform::private_dir(path).map_err(|e| format!("cannot prepare {}: {e}", path.display()))
 }
 
 fn socket_path() -> Result<PathBuf, String> {
@@ -75,18 +72,15 @@ fn socket_path() -> Result<PathBuf, String> {
 }
 
 pub fn runtime_dir() -> Result<PathBuf, String> {
-    let base = std::env::var_os("VIBECAD_RUNTIME")
-        .or_else(|| std::env::var_os("XDG_RUNTIME_DIR"))
-        .ok_or("XDG_RUNTIME_DIR is not set")?;
-    Ok(PathBuf::from(base).join("vibecad"))
+    let base = std::env::var_os("VIBECAD_RUNTIME").map_or_else(platform::runtime_base, |d| Ok(d.into()))?;
+    Ok(base.join("vibecad"))
 }
 
 fn profile_path() -> Result<PathBuf, String> {
     if let Some(p) = std::env::var_os("VIBECAD_PROFILE") {
         return Ok(p.into());
     }
-    let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
-    Ok(PathBuf::from(home).join(".local/share/vibecad/chromium"))
+    Ok(platform::data_dir()?.join("chromium"))
 }
 
 /// Remembers "off" between runs, so vibeCAD never turns itself back on.
@@ -148,7 +142,7 @@ pub fn request(cmd: &str) -> Result<Value, String> {
 
 pub fn request_within(cmd: &str, limit: Duration) -> Result<Value, String> {
     let not_running = |_| "vibeCAD is not running. Start it with: vibecad start".to_string();
-    let mut s = UnixStream::connect(socket_path()?).map_err(not_running)?;
+    let mut s = Stream::connect(socket_path()?).map_err(not_running)?;
     let limit = Some(limit);
     s.set_read_timeout(limit).and(s.set_write_timeout(limit)).map_err(|e| e.to_string())?;
     writeln!(s, "{cmd}").map_err(|e| e.to_string())?;
@@ -173,8 +167,8 @@ pub fn start(url: Option<&str>) -> Result<(), String> {
     private_dir(socket.parent().unwrap())?;
     private_dir(&profile)?;
     let _ = fs::remove_file(&socket); // left over from a crash: nothing answered above
-    let listener = UnixListener::bind(&socket).map_err(|e| format!("cannot open socket: {e}"))?;
-    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+    let listener = Listener::bind(&socket).map_err(|e| format!("cannot open socket: {e}"))?;
+    platform::private_socket(&socket).map_err(|e| e.to_string())?;
 
     let (mut child, pipe, messages) =
         browser::launch(&profile, url).map_err(|e| format!("cannot start Chromium: {e}"))?;
@@ -245,10 +239,11 @@ fn handle(msg: &Value, state: &Mutex<State>, pipe: &Arc<Pipe>, scripts: &[String
             pipe.send(s, "Runtime.addBinding", json!({ "name": CONTROL, "executionContextName": HEADER_WORLD }));
             pipe.send(s, "Runtime.addBinding", json!({ "name": INPUT }));
             let [adapter, header, tools] = scripts;
-            pipe.send(s, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": tools, "runImmediately": true }));
-            pipe.send(s, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": adapter, "runImmediately": true }));
+            // First, so it can tell the others that the page is about to load again.
             pipe.send(s, "Page.addScriptToEvaluateOnNewDocument",
                 json!({ "source": header, "worldName": HEADER_WORLD, "runImmediately": true }));
+            pipe.send(s, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": tools, "runImmediately": true }));
+            pipe.send(s, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": adapter, "runImmediately": true }));
         }
         Some("Runtime.bindingCalled") if p["name"] == BINDING => {
             if let Ok(report) = serde_json::from_str::<Value>(p["payload"].as_str().unwrap_or("")) {
@@ -431,7 +426,7 @@ fn test_cdp(call: &str, state: &Mutex<State>, pipe: &Pipe) -> Value {
     }
 }
 
-fn answer(client: UnixStream, state: &Mutex<State>, turn: &Mutex<()>, pipe: &Pipe) {
+fn answer(client: Stream, state: &Mutex<State>, turn: &Mutex<()>, pipe: &Pipe) {
     let _ = client.set_read_timeout(Some(Duration::from_secs(1)));
     let mut line = String::new();
     if BufReader::new(&client).read_line(&mut line).is_err() {

@@ -1,9 +1,8 @@
 //! Launches Chromium and talks to it over a private pipe (no open port).
+use crate::platform;
 use serde_json::{json, Value};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -90,21 +89,6 @@ impl Iterator for Messages {
     }
 }
 
-/// A pipe whose descriptors are above 10, so placing them on 3 and 4 cannot clash.
-fn pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
-    let mut fds = [0; 2];
-    let high = |fd: i32| unsafe {
-        let n = libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 10);
-        let err = std::io::Error::last_os_error();
-        libc::close(fd);
-        if n < 0 { Err(err) } else { Ok(OwnedFd::from_raw_fd(n)) }
-    };
-    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok((high(fds[0])?, high(fds[1])?))
-}
-
 /// Chromium's "Continue where you left off": it keeps its own sign-in session between runs.
 /// vibeCAD never sees that session.
 fn keep_session(profile: &Path) -> std::io::Result<()> {
@@ -127,22 +111,23 @@ fn keep_session(profile: &Path) -> std::io::Result<()> {
     std::fs::rename(new, file)
 }
 
+/// Chromium, or the browser you name.
+fn program() -> Command {
+    Command::new(std::env::var_os("VIBECAD_CHROMIUM").map_or_else(platform::browser, Into::into))
+}
+
 /// Opens one more window in the browser that is already running, so all windows share one sign-in.
 pub fn open_window(profile: &Path, url: &str) -> std::io::Result<()> {
-    let program = std::env::var("VIBECAD_CHROMIUM").unwrap_or_else(|_| "chromium".into());
-    let mut cmd = Command::new(program);
+    let mut cmd = program();
     cmd.arg(format!("--user-data-dir={}", profile.display())).arg(format!("--app={url}"));
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|_| ())
 }
 
 pub fn launch(profile: &Path, url: &str) -> std::io::Result<(Child, Pipe, Messages)> {
-    keep_session(profile)?;
-    let (child_in, ours_out) = pipe()?;
-    let (ours_in, child_out) = pipe()?;
-    let (r, w) = (child_in.as_raw_fd(), child_out.as_raw_fd());
-
-    let program = std::env::var("VIBECAD_CHROMIUM").unwrap_or_else(|_| "chromium".into());
-    let mut cmd = Command::new(program);
+    if !cfg!(windows) {
+        keep_session(profile)?;
+    }
+    let mut cmd = program();
     cmd.arg(format!("--user-data-dir={}", profile.display()))
         .arg(format!("--app={url}"))
         .args([
@@ -163,18 +148,10 @@ pub fn launch(profile: &Path, url: &str) -> std::io::Result<(Child, Pipe, Messag
     if std::env::var_os("VIBECAD_HEADLESS").is_some() {
         cmd.arg("--headless=new");
     }
-    unsafe {
-        cmd.pre_exec(move || {
-            if libc::dup2(r, 3) < 0 || libc::dup2(w, 4) < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let child = cmd.spawn()?;
+    let (child, ours_out, ours_in) = platform::spawn_browser(cmd)?;
     Ok((
         child,
-        Pipe { out: Mutex::new(File::from(ours_out)), next_id: AtomicU64::new(1), waiting: Mutex::default() },
-        Messages(BufReader::new(File::from(ours_in))),
+        Pipe { out: Mutex::new(ours_out), next_id: AtomicU64::new(1), waiting: Mutex::default() },
+        Messages(BufReader::new(ours_in)),
     ))
 }

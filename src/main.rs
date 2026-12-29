@@ -6,6 +6,7 @@ mod gate;
 mod levels;
 mod mcp;
 mod moved;
+mod platform;
 mod style;
 mod terminal;
 mod tools;
@@ -24,7 +25,12 @@ const USAGE: &str = "vibecad: live Onshape context for agents
   context         short context for a prompt hook; silent if unavailable";
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // Opened from the desktop rather than typed: there is nobody to read a console.
+    let clicked = args.first().is_none_or(|a| a == "start") && platform::leave_own_console();
+    if clicked && args.is_empty() {
+        args.push("start".into());
+    }
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["start"] => daemon::start(None),
         ["start", url] => daemon::start(Some(url)),
@@ -34,6 +40,7 @@ fn main() -> ExitCode {
         ["share", "off"] => print(daemon::request("share_off")),
         ["test-press", x, y] => print(daemon::request(&format!("test_press {x} {y}"))),
         ["test-press-text", label] => print(daemon::request_within(&format!("test_press_text {label}"), std::time::Duration::from_secs(8))),
+        ["test-cdp", call] => print(daemon::request_within(&format!("test_cdp {call}"), std::time::Duration::from_secs(15))),
         ["tool", name, args] => match args.parse() {
             Ok(args) => print(mcp::call_tool(name, args, "Command line")),
             Err(e) => Err(format!("arguments must be JSON: {e}")),
@@ -68,7 +75,11 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("{e}");
+            if clicked {
+                platform::alert(&e);
+            } else {
+                eprintln!("{e}");
+            }
             ExitCode::FAILURE
         }
     }
