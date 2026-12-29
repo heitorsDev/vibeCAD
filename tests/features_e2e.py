@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Feature edits end to end: real Chromium, the real gate and page code, against a stand-in for Onshape's own feature
 functions. It cannot show that Onshape itself behaves like the stand-in."""
-import http.server, json, os, pathlib, socket, subprocess, sys, tempfile, threading, time
+import http.server, json, os, pathlib, subprocess, sys, tempfile, threading, time
+import portable
 if len(sys.argv) == 1:  # both halves at once, each with its own window
     halves = [subprocess.Popen([sys.executable, __file__, x]) for x in ("values", "turns")]
     sys.exit(max(abs(h.wait()) for h in halves))
@@ -41,16 +42,16 @@ def tool(tool_name, **a):
     return r
 def code(r): return (r.get("error") or {}).get("code")
 # ---- a terminal with the keyboard in it ----
-os.mkdir(T + "/claude"); fake = pathlib.Path(T + "/fake"); typed = pathlib.Path(T + "/typed"); typed.touch()
-fake.write_text(f"""#!/usr/bin/env python3
-import os, tty
+os.mkdir(T + "/claude"); typed = pathlib.Path(T + "/typed"); typed.touch()
+fake = portable.install(T, "fake", f"""import os, tty
 tty.setraw(0); os.write(1, b"READY")
 while data := os.read(0, 4096): open({str(typed)!r}, "ab").write(data)
-"""); fake.chmod(0o755)
-env.update(VIBECAD_CLAUDE=str(fake), CLAUDE_CONFIG_DIR=T + "/claude")
+""", f"""process.stdin.setRawMode(true); process.stdout.write("READY");
+process.stdin.on("data", (d) => require("fs").appendFileSync({json.dumps(str(typed))}, d));
+""")
+env.update(VIBECAD_CLAUDE=fake, CLAUDE_CONFIG_DIR=T + "/claude")
 def cdp(method, **params):
-    s = socket.socket(socket.AF_UNIX); s.settimeout(15); s.connect(T + "/run/vibecad/daemon.sock")
-    s.sendall(("test_cdp " + json.dumps({"method": method, "params": params})).encode() + b"\n"); return json.loads(s.makefile().readline())["result"]
+    return portable.daemon(BIN, env, T + "/run", method, params)["result"]
 def key(k): [cdp("Input.dispatchKeyEvent", type=t, key=k, code="Key" + k.upper(), windowsVirtualKeyCode=ord(k.upper()), **({"text": k} if t == "keyDown" else {})) for t in ("keyDown", "keyUp")]
 def click_button(text):
     """Presses a button in vibeCAD's closed panels, which only the debugging pipe can see."""
