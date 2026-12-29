@@ -20,7 +20,7 @@ const HEADER: &str = concat!("(() => {\n\"use strict\";\nif (window !== window.t
     "if (!allowed.some((h) => host === h || host.endsWith(\".\" + h))) return;\n",
     // The first page can load before we are attached. Its scripts would then get keys typed in the terminal
     // before we do, so it loads again, with us first.
-    "if (document.scripts.length) { location.reload(); return; }\n",
+    "if (document.scripts.length) { document.documentElement.setAttribute(\"data-vibecad-reload\", \"\"); location.reload(); return; }\n",
     include_str!("look.js"), include_str!("header.js"), include_str!("../vendor/xterm/xterm.js"), "\n;",
     include_str!("../vendor/xterm/addon-fit.js"), "\n;", include_str!("terminal.js"), "})();");
 const TERMINAL_CSS: &str = include_str!("../vendor/xterm/xterm.css");
@@ -239,10 +239,11 @@ fn handle(msg: &Value, state: &Mutex<State>, pipe: &Arc<Pipe>, scripts: &[String
             pipe.send(s, "Runtime.addBinding", json!({ "name": CONTROL, "executionContextName": HEADER_WORLD }));
             pipe.send(s, "Runtime.addBinding", json!({ "name": INPUT }));
             let [adapter, header, tools] = scripts;
-            pipe.send(s, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": tools, "runImmediately": true }));
-            pipe.send(s, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": adapter, "runImmediately": true }));
+            // First, so it can tell the others that the page is about to load again.
             pipe.send(s, "Page.addScriptToEvaluateOnNewDocument",
                 json!({ "source": header, "worldName": HEADER_WORLD, "runImmediately": true }));
+            pipe.send(s, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": tools, "runImmediately": true }));
+            pipe.send(s, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": adapter, "runImmediately": true }));
         }
         Some("Runtime.bindingCalled") if p["name"] == BINDING => {
             if let Ok(report) = serde_json::from_str::<Value>(p["payload"].as_str().unwrap_or("")) {

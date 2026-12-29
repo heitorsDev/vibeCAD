@@ -5,6 +5,8 @@
   const allowed = __OSB_HOSTS__;
   const host = location.hostname;
   if (!allowed.some((h) => host === h || host.endsWith("." + h))) return;
+  // The header is loading this page again, so what it shows now is not reported.
+  if (document.documentElement?.hasAttribute("data-vibecad-reload")) return;
   window.__osbLoaded = true;
 
   const MAX_SELECTION = 20;
