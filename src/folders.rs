@@ -15,14 +15,14 @@ fn file() -> Result<PathBuf, String> {
 fn parse(text: &str, home: &Path) -> Vec<PathBuf> {
     text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'))
         .map(|l| match l.strip_prefix('~') {
-            Some(rest) if rest.is_empty() || rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
+            Some(rest) if rest.is_empty() || rest.starts_with(std::path::is_separator) => home.join(rest.trim_start_matches(std::path::is_separator)),
             _ => PathBuf::from(l),
         })
         .filter(|p| p.is_absolute()).collect()
 }
 
 fn listed() -> Vec<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = crate::platform::home().unwrap_or_default();
     file().and_then(|f| fs::read_to_string(f).map_err(|e| e.to_string())).map(|t| parse(&t, &home)).unwrap_or_default()
 }
 
@@ -45,7 +45,7 @@ pub fn change(on: Option<bool>) -> Result<(), String> {
     if let Some(on) = on {
         let path = file()?;
         let mut lines: Vec<String> = fs::read_to_string(&path).unwrap_or_default().lines().map(str::to_string).collect();
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let home = crate::platform::home().unwrap_or_default();
         lines.retain(|l| !parse(l, &home).contains(&here));
         if on {
             lines.push(here.display().to_string());
@@ -68,10 +68,12 @@ mod tests {
 
     #[test]
     fn only_chosen_folders_and_what_is_inside_them() {
-        let list = parse("# mine\n/work/robot\n~/cad\nrelative\n", Path::new("/home/me"));
-        assert_eq!(list, [PathBuf::from("/work/robot"), PathBuf::from("/home/me/cad")]);
+        // A path is only absolute on Windows with its drive.
+        let at = |p: &str| if cfg!(windows) { format!("C:{p}") } else { p.to_string() };
+        let list = parse(&format!("# mine\n{}\n~/cad\nrelative\n", at("/work/robot")), Path::new(&at("/home/me")));
+        assert_eq!(list, [PathBuf::from(at("/work/robot")), PathBuf::from(at("/home/me/cad"))]);
         for (path, want) in [("/work/robot", true), ("/work/robot/arm", true), ("/work/robot-2", false), ("/work", false), ("/home/me/cad/x", true)] {
-            assert_eq!(covers(&list, Path::new(path)), want, "{path}");
+            assert_eq!(covers(&list, Path::new(&at(path))), want, "{path}");
         }
     }
 }

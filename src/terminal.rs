@@ -2,15 +2,13 @@
 //! It is reached only from the header's isolated script world, never from the socket or MCP, so
 //! neither a page script nor another agent can start a program or type into it.
 use crate::browser::Pipe;
+use crate::platform::{self, Pty};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd};
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -35,17 +33,14 @@ pub static AGENTS: [Agent; 2] = [
 impl Agent {
     /// An app launcher often has a shorter PATH than your terminal, so the usual places are searched too.
     fn find(&self) -> Option<PathBuf> {
-        let runnable = |p: &PathBuf| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
         if let Some(p) = std::env::var_os(self.program_var) {
-            return Some(PathBuf::from(p)).filter(runnable);
+            return Some(PathBuf::from(p)).filter(|p| platform::runnable(p));
         }
-        let usual = [".local/bin", ".local/share/mise/shims", ".bun/bin", ".npm-global/bin"].map(|d| home().join(d));
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-            .chain(usual)
-            .chain([PathBuf::from("/usr/local/bin")])
+            .chain(platform::usual_folders())
             .filter(|d| d.is_absolute())
-            .map(|d| d.join(self.id))
-            .find(runnable)
+            .flat_map(|d| platform::program_files(&d, self.id))
+            .find(|p| platform::runnable(p))
     }
 
     /// The ordinary program with your own settings. Only vibeCAD's tools are added, if missing.
@@ -53,7 +48,7 @@ impl Agent {
         let bridge = std::env::current_exe().map_err(|e| e.to_string())?;
         // After an update the running file is gone; its replacement has the same path.
         let bridge = bridge.to_string_lossy().trim_end_matches(" (deleted)").to_string();
-        let mut c = Command::new(program);
+        let mut c = platform::command(&program)?;
         if self.id == "codex" {
             // JSON strings and arrays are valid TOML values.
             c.args(["-c", &format!("mcp_servers.onshape.command={}", json!(bridge)), "-c", "mcp_servers.onshape.args=[\"mcp\"]"]);
@@ -80,7 +75,7 @@ impl Agent {
 }
 
 fn home() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+    platform::home().unwrap_or_default()
 }
 
 /// The Claude Code plugin already brings the tools and the hook.
@@ -97,10 +92,8 @@ struct Frozen {
 
 struct Running {
     agent: &'static Agent,
-    /// Also the process group.
-    pid: i32,
+    pty: Arc<Pty>,
     keys: mpsc::Sender<Vec<u8>>,
-    screen: File,
 }
 
 #[derive(Default)]
@@ -218,25 +211,6 @@ pub fn base64(bytes: &[u8]) -> String {
     out
 }
 
-fn set_size(screen: &File, (cols, rows): (u16, u16)) {
-    let size = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
-    unsafe { libc::ioctl(screen.as_raw_fd(), libc::TIOCSWINSZ, &size) };
-}
-
-/// A new pseudo-terminal: our side and the program's side.
-fn open_pty() -> std::io::Result<(File, File)> {
-    let (mut ours, mut theirs) = (0, 0);
-    let none = std::ptr::null_mut();
-    if unsafe { libc::openpty(&mut ours, &mut theirs, none, none as *mut _, none as *mut _) } < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    unsafe {
-        libc::fcntl(ours, libc::F_SETFD, libc::FD_CLOEXEC);
-        libc::fcntl(theirs, libc::F_SETFD, libc::FD_CLOEXEC);
-        Ok((File::from_raw_fd(ours), File::from_raw_fd(theirs)))
-    }
-}
-
 impl Terminal {
     pub fn new(pipe: Arc<Pipe>, data: PathBuf, world: &'static str) -> Arc<Terminal> {
         let saved: Value = fs::read(data.join("terminal.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
@@ -285,7 +259,7 @@ impl Terminal {
                     let mut st = self.lock();
                     st.size = (cols, rows);
                     if let Some(r) = &st.running {
-                        set_size(&r.screen, st.size);
+                        r.pty.resize(st.size);
                     }
                 }
             }
@@ -311,8 +285,8 @@ impl Terminal {
                     self.show(session, &id, &json!({ "reset": true, "data": base64(&st.history) }));
                     if let Some(r) = &st.running {
                         // A size change makes the program draw its whole screen again.
-                        set_size(&r.screen, (st.size.0, st.size.1 - 1));
-                        set_size(&r.screen, st.size);
+                        r.pty.resize((st.size.0, st.size.1 - 1));
+                        r.pty.resize(st.size);
                     }
                 }
             }
@@ -327,8 +301,8 @@ impl Terminal {
             }
             "stop" => {
                 if let Some(r) = &st.running {
-                    unsafe { libc::kill(-r.pid, libc::SIGHUP) };
-                    self.kill_later(r.pid);
+                    r.pty.hang_up();
+                    self.kill_later(r.pty.clone());
                 }
             }
             "freeze" => {
@@ -364,12 +338,12 @@ impl Terminal {
                 if st.running.is_some() {
                     self.press(&st, format!("\x1b[200~{prompt}\x1b[201~").into_bytes());
                     let me = self.clone();
-                    let pid = st.running.as_ref().map(|r| r.pid);
+                    let pid = st.running.as_ref().map(|r| r.pty.id());
                     // Programs treat an Enter that arrives with a paste as part of it.
                     std::thread::spawn(move || {
                         std::thread::sleep(Duration::from_millis(250));
                         let st = me.lock();
-                        if st.running.as_ref().map(|r| r.pid) == pid {
+                        if st.running.as_ref().map(|r| r.pty.id()) == pid {
                             me.press(&st, b"\r".to_vec());
                         }
                     });
@@ -438,11 +412,7 @@ impl Terminal {
 
     fn run(&self, agent: &'static Agent, prompt: Option<&str>) -> Result<std::process::ExitStatus, String> {
         let program = agent.find().ok_or_else(|| format!("{} was not found. Install it, then try again.", agent.name))?;
-        let (ours, theirs) = open_pty().map_err(|e| format!("cannot open a terminal: {e}"))?;
-        let size = self.lock().size;
-        set_size(&ours, size);
         let mut cmd = agent.command(program, prompt)?;
-        let side = || theirs.try_clone().map(Stdio::from).map_err(|e| e.to_string());
         // A folder of its own, so the agent's "trust this folder" question comes only once.
         let folder = match crate::style::folder().filter(|f| f.is_dir()) {
             Some(f) => f,
@@ -452,26 +422,9 @@ impl Terminal {
                 f
             }
         };
-        cmd.current_dir(folder).stdin(side()?).stdout(side()?).stderr(side()?);
-        let parent = std::process::id() as i32;
-        unsafe {
-            cmd.pre_exec(move || {
-                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGHUP);
-                if libc::getppid() != parent {
-                    return Err(std::io::Error::other("vibeCAD closed"));
-                }
-                if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        let mut child = cmd.spawn().map_err(|e| format!("cannot start {}: {e}", agent.name))?;
-        drop(cmd);
-        drop(theirs);
-        let pid = child.id() as i32;
-        let copy = || ours.try_clone().map_err(|e| e.to_string());
-        let (mut keyboard, mut output, screen) = (copy()?, copy()?, copy()?);
+        cmd.current_dir(folder);
+        let size = self.lock().size;
+        let (pty, mut keyboard, mut output) = Pty::start(cmd, size).map_err(|e| format!("cannot start {}: {e}", agent.name))?;
         let (keys, typed) = mpsc::channel::<Vec<u8>>();
         // A program that does not read its input must not block vibeCAD.
         std::thread::spawn(move || {
@@ -484,8 +437,8 @@ impl Terminal {
         {
             let mut st = self.lock();
             st.starting = false;
-            st.running = Some(Running { agent, pid, keys, screen });
-            set_size(&ours, st.size);
+            st.running = Some(Running { agent, pty: pty.clone(), keys });
+            pty.resize(st.size);
             self.show_all(&st, &Self::describe(&st));
         }
         let mut buf = vec![0; 65536];
@@ -502,22 +455,19 @@ impl Terminal {
             drop(st);
             std::thread::sleep(Duration::from_millis(4)); // lets a burst arrive as one piece
         }
-        // Wait without reaping, so the process group number cannot be reused before the last signal.
-        unsafe {
-            let mut info = std::mem::zeroed();
-            libc::waitid(libc::P_PID, pid as u32, &mut info, libc::WEXITED | libc::WNOWAIT);
-        }
+        pty.wait();
         self.lock().running = None;
-        unsafe { libc::kill(-pid, libc::SIGKILL) }; // anything it left behind
-        child.wait().map_err(|e| e.to_string())
+        pty.finish().map_err(|e| e.to_string())
     }
 
-    fn kill_later(self: &Arc<Self>, pid: i32) {
+    fn kill_later(self: &Arc<Self>, pty: Arc<Pty>) {
         let me = self.clone();
         std::thread::spawn(move || {
             std::thread::sleep(GRACE);
-            if me.lock().running.as_ref().is_some_and(|r| r.pid == pid) {
-                unsafe { libc::kill(-pid, libc::SIGKILL) };
+            // The lock keeps the program from being forgotten between the check and the kill.
+            let st = me.lock();
+            if st.running.as_ref().is_some_and(|r| Arc::ptr_eq(&r.pty, &pty)) {
+                pty.kill();
             }
         });
     }
@@ -526,8 +476,8 @@ impl Terminal {
     pub fn shutdown(self: &Arc<Self>) {
         let end = Instant::now() + GRACE * 2;
         if let Some(r) = &self.lock().running {
-            unsafe { libc::kill(-r.pid, libc::SIGHUP) };
-            self.kill_later(r.pid);
+            r.pty.hang_up();
+            self.kill_later(r.pty.clone());
         }
         while self.lock().running.is_some() && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(20));

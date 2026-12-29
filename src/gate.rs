@@ -220,8 +220,8 @@ pub fn config_dir() -> Result<PathBuf, String> {
     if let Some(d) = std::env::var_os("VIBECAD_CONFIG") {
         return Ok(d.into());
     }
-    let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
-    Ok(PathBuf::from(home).join(".config/vibecad"))
+    let home = crate::platform::home().ok_or("the home folder is not known")?;
+    Ok(home.join(".config/vibecad"))
 }
 
 fn rules_file() -> Result<PathBuf, String> {

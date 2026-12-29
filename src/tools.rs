@@ -339,7 +339,7 @@ fn question(mut card: Value, state: &Mutex<State>, pipe: &Pipe) -> Option<Answer
 fn notify(text: &str) {
     if std::env::var_os("VIBECAD_HEADLESS").is_none() {
         let quiet = std::process::Stdio::null;
-        let note = std::process::Command::new("notify-send").args(["--app-name=vibeCAD", "vibeCAD", text])
+        let note = crate::platform::notification(text)
             .stdin(quiet()).stdout(quiet()).stderr(quiet()).spawn();
         if let Ok(mut child) = note {
             std::thread::spawn(move || child.wait());

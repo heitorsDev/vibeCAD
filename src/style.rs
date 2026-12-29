@@ -2,10 +2,9 @@
 use crate::browser::Pipe;
 use crate::daemon::State;
 use crate::gate::config_dir;
+use crate::platform::{self, hyprland};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -92,7 +91,7 @@ pub fn change(style: &mut Value, msg: &Value) -> Result<(), String> {
 
 fn path_setting(name: &str) -> Option<PathBuf> {
     let p = saved()[name].as_str()?.to_string();
-    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let home = platform::home()?;
     Some(p.strip_prefix("~/").map_or_else(|| PathBuf::from(&p), |rest| home.join(rest)))
 }
 
@@ -102,10 +101,7 @@ pub fn folder() -> Option<PathBuf> {
 }
 
 fn wallpaper() -> Option<PathBuf> {
-    let home = PathBuf::from(std::env::var_os("HOME")?);
-    path_setting("wallpaper").or_else(|| {
-        [".local/state/omarchy/current/background", ".config/omarchy/current/background"].map(|p| home.join(p)).into_iter().find(|p| p.exists())
-    })
+    path_setting("wallpaper").or_else(|| platform::wallpapers().into_iter().find(|p| p.exists()))
 }
 
 fn image_type(b: &[u8]) -> Option<&'static str> {
@@ -115,17 +111,6 @@ fn image_type(b: &[u8]) -> Option<&'static str> {
         [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("webp"),
         _ => None,
     }
-}
-
-/// Asks Hyprland over its own socket. None on other desktops.
-fn hyprland(question: &str) -> Option<Value> {
-    let dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("hypr").join(std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?);
-    let mut s = UnixStream::connect(dir.join(".socket.sock")).ok()?;
-    s.set_read_timeout(Some(Duration::from_millis(500))).ok()?;
-    s.write_all(question.as_bytes()).ok()?;
-    let mut text = String::new();
-    s.read_to_string(&mut text).ok()?;
-    serde_json::from_str(&text).ok()
 }
 
 /// Where vibeCAD's windows are on the desktop, so the glass lines up with the wallpaper.
