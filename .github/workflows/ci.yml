@@ -1,0 +1,64 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches:
+      - "release/**"
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo test --locked
+      - name: test the version rule
+        run: node --test "src/**/*.test.ts"
+      - name: verify release path
+        # Bash + throwaway git repos; the bump rule itself is covered on both legs.
+        if: runner.os == 'Linux'
+        run: bash scripts/verify-release.sh
+      - name: package as a release would
+        run: bash scripts/package.sh 0.0.1 ${{ matrix.target }}
+      - name: end-to-end tests
+        env:
+          VIBECAD_CHROMIUM: ${{ runner.os == 'Linux' && 'google-chrome-stable' || '' }}
+        run: |
+          [ -n "${VIBECAD_CHROMIUM}" ] || unset VIBECAD_CHROMIUM
+          failed=0
+          for t in mock gate session terminal tools features sketch; do
+            echo "::group::${t}"
+            python tests/${t}_e2e.py || { failed=1; echo "::error::${t}_e2e.py failed"; }
+            echo "::endgroup::"
+          done
+          exit ${failed}
+      - name: install from the package
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          export HOME="$(mktemp -d)"
+          tar -xzf dist/vibecad-linux-x86_64.tar.gz -C "${HOME}"
+          bash "${HOME}/vibecad/install.sh"
+          test -x "${HOME}/.local/bin/vibecad"
+          grep "Exec=${HOME}/.local/bin/vibecad start" "${HOME}/.local/share/applications/vibecad.desktop"
+          grep '"version": "0.0.1"' "${HOME}/.local/share/vibecad-plugin/plugin/.claude-plugin/plugin.json"

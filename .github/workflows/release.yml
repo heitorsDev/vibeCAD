@@ -1,0 +1,121 @@
+name: release
+
+on:
+  pull_request:
+    types:
+      - closed
+
+permissions:
+  contents: write
+
+# Two merges close together must not compute the same version. Other closed pull requests stay out
+# of the queue, because a newer entry replaces a waiting one.
+concurrency:
+  group: >-
+    ${{ github.event.pull_request.merged == true
+      && github.event.pull_request.base.ref == 'main'
+      && (
+        startsWith(github.event.pull_request.head.ref, 'fix/')
+        || startsWith(github.event.pull_request.head.ref, 'feat/')
+        || startsWith(github.event.pull_request.head.ref, 'release/')
+      ) && 'release' || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    if: >-
+      github.event.pull_request.merged == true
+      && github.event.pull_request.base.ref == 'main'
+      && (
+        startsWith(github.event.pull_request.head.ref, 'fix/')
+        || startsWith(github.event.pull_request.head.ref, 'feat/')
+        || startsWith(github.event.pull_request.head.ref, 'release/')
+      )
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.next-version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Resolve current and next versions
+        id: next-version
+        env:
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          RAW_TAG="$(git tag --list 'v*' --sort=-v:refname | head -n 1 || true)"
+          if [ -z "${RAW_TAG:-}" ]; then
+            CURRENT_VERSION="0.0.0"
+          else
+            CURRENT_VERSION="${RAW_TAG#v}"
+          fi
+          echo "Current version: ${CURRENT_VERSION}"
+          if ! NEW_VERSION="$(node bin/next-version.ts "${CURRENT_VERSION}" "${HEAD_BRANCH}")"; then
+            echo "::debug::next-version CLI rejected branch '${HEAD_BRANCH}' from '${CURRENT_VERSION}'"
+            exit 0
+          fi
+          if [ -z "${NEW_VERSION}" ]; then
+            echo "::debug::next-version CLI returned empty for branch '${HEAD_BRANCH}' from '${CURRENT_VERSION}'"
+            exit 0
+          fi
+          echo "version=${NEW_VERSION}" >> "${GITHUB_OUTPUT}"
+
+  build:
+    name: build ${{ matrix.target }}
+    needs: version
+    if: needs.version.outputs.version
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+      - run: rustup target add ${{ matrix.target }}
+      - shell: bash
+        env:
+          NEW_VERSION: ${{ needs.version.outputs.version }}
+        run: bash scripts/package.sh "${NEW_VERSION}" ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+
+  # Last, so a build that fails leaves no tag and no half-empty release behind.
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    env:
+      NEW_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum -- * | tee ../SHA256SUMS && mv ../SHA256SUMS .
+      - name: Tag and push
+        run: |
+          set -euo pipefail
+          git tag "v${NEW_VERSION}"
+          git push origin "v${NEW_VERSION}"
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "v${NEW_VERSION}" --generate-notes --title "v${NEW_VERSION}" dist/*
