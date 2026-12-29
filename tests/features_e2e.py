@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Feature edits end to end: real Chromium, the real gate and page code, against a stand-in for Onshape's own feature
 functions. It cannot show that Onshape itself behaves like the stand-in."""
-import http.server, json, os, pathlib, subprocess, sys, tempfile, threading, time
+import http.server, json, os, pathlib, subprocess, tempfile, threading, time
 import portable
-if len(sys.argv) == 1:  # both halves at once, each with its own window
-    halves = [subprocess.Popen([sys.executable, __file__, x]) for x in ("values", "turns")]
-    sys.exit(max(abs(h.wait()) for h in halves))
+PART = portable.part("values", "turns")
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BIN, PAGE = ROOT / "target/release/vibecad", (ROOT / "tests/onshape_mock.html").read_bytes()
 class H(http.server.BaseHTTPRequestHandler):
@@ -28,16 +26,19 @@ def press(label):
         time.sleep(0.1)
     raise SystemExit(f"FAIL: no button {label!r}")
 def edit(tool_name, answer="Allow once", **a):
-    out = {}; a["revision"] = portable.settled(run)
+    out = {}; a["revision"] = run("status")["revision"] if still[0] else portable.settled(run)
     th = threading.Thread(target=lambda: out.update(tool(tool_name, **a))); th.start()
     if answer: press(answer)
     th.join(40); return out
-holds, moved = [True], []
+# still: the last edit was followed by the wait in tool(), so the next one need not wait again.
+holds, moved, still = [True], [], [False]
 def tool(tool_name, **a):
     r = raw_tool(tool_name, **a)
+    if "revision" in a: still[0] = False
     # Nobody touches the page between calls, so the revision in a reply must still be right a moment later.
     if holds[0] and "revision" in r and "revision" in a or tool_name == "open_tab":
         time.sleep(0.7); now = run("status")["revision"]
+        still[0] = True
         if now != r["revision"]: moved.append((tool_name, code(r), r["revision"], now))
     return r
 def code(r): return (r.get("error") or {}).get("code")
@@ -81,7 +82,7 @@ try:
     names = lambda: [f["name"] for f in tool("get_model")["features"]]
     assert names() == ["Extrude 1", "Sketch 1"] and m["parts"][0]["name"] == "Part 1" and m["rolled_back_to_end"], m
     now = lambda key="depth", f="Extrude 1": next(p["value"] for p in tool("get_feature", feature=f)["parameters"] if p["id"] == key)
-    if sys.argv[1] == "values":
+    if PART == "values":
         r = edit("edit_feature", answer=None, preview=True, feature="Extrude 1", parameters={"depth": "30 mm"}); assert r["applied"] is False and r["preview"]["parts"] and now() == "25 mm", r; ok("a feature preview is cancelled, and the old value is back before the answer")
         r = edit("edit_feature", feature="Extrude 1", parameters={"depth": "13 mm"}); assert code(r) == "REGEN_ERROR" and "did not regenerate" in r["error"]["message"] and "could not confirm" not in r["error"]["message"] and now() == "25 mm", r; ok("a change that fails to build is cancelled")
         r = edit("edit_feature", feature="Extrude 1", parameters={"depth": "7 mm"}); assert code(r) == "REGEN_ERROR" and "without keeping" in r["error"]["message"] and now() == "25 mm", r; ok("an accept that Onshape turns into a cancel is noticed")

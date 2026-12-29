@@ -1,5 +1,5 @@
 """What the end-to-end tests need to do differently on Windows."""
-import ctypes, json, os, pathlib, socket, subprocess, time
+import ctypes, json, os, pathlib, socket, subprocess, sys, time
 
 WINDOWS = os.name == "nt"
 
@@ -36,6 +36,14 @@ def settled(run):
     Its first report can come before it has a title, so this also belongs after a start."""
     now, since = run("status").get("revision"), time.time()
     while time.time() - since < 0.7:
-        time.sleep(0.05); new = run("status").get("revision")
+        time.sleep(0.1); new = run("status").get("revision")
         if new != now: now, since = new, time.time()
     return now
+
+def part(*names):
+    """The part of a suite this process runs. Without one, runs them all at once, each with its own window."""
+    if len(sys.argv) > 1:
+        if sys.argv[1] not in names: raise SystemExit(f"no part {sys.argv[1]!r}, only {', '.join(names)}")
+        return sys.argv[1]
+    running = [subprocess.Popen([sys.executable, sys.argv[0], n]) for n in names]
+    sys.exit(max([abs(r.wait()) for r in running]))
