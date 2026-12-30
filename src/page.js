@@ -393,8 +393,18 @@
 
   const dialog = () => [...document.querySelectorAll(".feature-dialog-main")].find(visible) ?? null;
 
+  // Measure and Mass properties only show something, so they never make the user busy: an edit closes them first.
+  const PANELS = [["isMeasureDialogOpen", "CLOSE_MEASURE_DIALOG"], ["isMassPropertyDialogOpen", "CLOSE_MASS_PROPERTY_DIALOG"]];
+  const panels = () => PANELS.filter(([open]) => attempt(() => btTs.injector.ElementService.getDocumentController()[open]()) === true);
+  const occupied = () => [".feature-dialog-main", ".ns-dialog-title"].some((c) => [...document.querySelectorAll(c)].filter(visible).length > panels().length);
+  async function closePanels() {
+    if (!panels().length || occupied()) return; // checkFree reports what else is open
+    for (const [, close] of panels()) command(close);
+    if (!(await until(() => !panels().length && !occupied(), 3000))) stop("USER_BUSY", "A dialog is open in Onshape and could not be closed. Ask the user to close it.");
+  }
+
   function checkFree() {
-    if (dialog() || visible(document.querySelector(".ns-dialog-title"))) stop("USER_BUSY", "A dialog is open in Onshape. Ask the user to finish or close it.");
+    if (occupied()) stop("USER_BUSY", "A dialog is open in Onshape. Ask the user to finish or close it.");
     if ([...document.querySelectorAll("[class*=connection]")].some((e) => visible(e) && /poor connection/i.test(e.innerText))) stop("POOR_CONNECTION", "Onshape reports a poor connection. Try again later.");
     if (!/^\/documents\/[0-9a-f]+\/w\//.test(location.pathname)) stop("UNSUPPORTED", "This is a read-only version of the document");
   }
@@ -572,14 +582,15 @@
   };
 
   // ---- showing things ----
-  read.highlight = ({ items }) => {
+  read.highlight = async ({ items }) => {
+    await closePanels();
     if (dialog()) stop("USER_BUSY", "A dialog is open, so selecting would change it");
     const ids = (items ?? []).map((x) => resolve(typeof x === "string" ? planeId(x) : x, "items"));
     selectionList().reset(ids.map(pickOf));
     return { selected: ids };
   };
   read.measure = async ({ items }) => {
-    const { selected } = read.highlight({ items });
+    const { selected } = await read.highlight({ items });
     const area = () => { const e = document.querySelector(".element-measurement-area"); return visible(e) ? e.innerText.replace(/\s*\n\s*/g, " ").trim() : ""; };
     let last = "";
     const text = await until(() => { const now = area(), same = now && now === last; last = now; return same ? now : null; }, 4000, 250);
@@ -607,7 +618,7 @@
   for (const [k, f] of Object.entries(act)) act[k] = (...a) => { touch(); return f(...a); };
   const change = async (f) => {
     touched = false;
-    const out = await outcome(f);
+    const out = await outcome(async () => { await closePanels(); return f(); });
     if (!out.ok) out.error.applied = !touched || out.error.applied === false ? false : "unknown: read the model again before doing anything else";
     return out;
   };

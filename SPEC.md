@@ -310,6 +310,8 @@ Fields that need more than typing are the main risk for "generic": document pick
 - Onshape decides what a dimension between two points measures by its label: between them it is the straight distance, above or below it is horizontal, beside it is vertical. vibeCAD puts the label between them unless a direction is asked for. Before, points far apart got a horizontal or vertical dimension without a word.
 - The answer lists `linked_to`, `placed_by_x_and_y`, and `not_attached`: new points that are exactly where existing geometry is, with nothing that keeps them there. These are hints and never block an edit.
 
+**Panels that only show something.** Measure and Mass properties do not count as the user being busy. vibeCAD closes them with Onshape's own command before an edit.
+
 ### 9.3 Custom FeatureScript
 
 | Need | Approach | Status |

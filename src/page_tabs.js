@@ -122,7 +122,8 @@
   read.open_tab = async ({ tab }) => {
     const t = findTab(tab);
     if (t.open) return { opened: t, already: true };
-    if (dialog() || visible(document.querySelector(".ns-dialog-title"))) stop("USER_BUSY", "A dialog is open in Onshape. Ask the user to finish or close it.");
+    await closePanels();
+    if (occupied()) stop("USER_BUSY", "A dialog is open in Onshape. Ask the user to finish or close it.");
     await act.openTab(t);
     if (!(await until(() => location.pathname.endsWith(`/e/${t.id}`) && findTab(t.id).open && kindOfTab(), 12000))) stop("BRIDGE_ERROR", `${t.name} did not finish opening. Try reading it again.`);
     return { opened: findTab(t.id), note: "Read again before editing: the revision has changed." };

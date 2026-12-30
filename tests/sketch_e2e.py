@@ -109,6 +109,10 @@ try:
     ok("wrong outside references are refused before asking")
     js("mock.hidden=true"); r = edit("edit_sketch", plane="Top", draw=[wheel], constraints=[{"type": "tangent", "items": ["wheel", at("ball")]}]); js("mock.hidden=false")
     assert code(r) == "UNAVAILABLE" and "Nothing was changed" in r["error"]["message"] and closed(), r; ok("a sketch that is not shown is named, not guessed")
+
+    js("mock.openMeasure()"); r = edit("edit_sketch", plane="Top", draw=[wheel]); assert r["ok"] and js("mock.measuring") is False and closed(), r; ok("an open Measure panel does not stop an edit")
+    js("document.querySelector('#app').innerHTML='<div class=\"feature-dialog-main\"><span class=\"ns-dialog-title\">Extrude</span></div>'")
+    r = edit("edit_sketch", answer=None, plane="Top", draw=[wheel]); assert code(r) == "USER_BUSY", r; js("document.querySelector('#app').innerHTML=''"); ok("a feature the user is editing still does")
     assert js("mock.input") == 0; ok("no click or key reached the page")
 finally:
     run("stop")
