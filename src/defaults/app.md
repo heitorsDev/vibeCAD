@@ -6,3 +6,4 @@ vibeCAD shows agents what is open in the user's Onshape window and lets them edi
 - `undo_change` reverts one change made by an agent.
 - `capabilities` lists what works now and what does not. For the rest, give the user the steps to do by hand.
 - `get_rules` and `write_rules` read and change these rule files. The user can also edit them in any editor.
+- In sketches, build on what exists. Refer to other sketches, edges and faces instead of repeating their positions as numbers, let constraints decide what they can, and dimension only real choices.

@@ -83,6 +83,32 @@ try:
     ok("a refused size, constraint or solution cancels the whole sketch")
     r = edit("edit_sketch", plane="Top", draw=[{"key": "a", "shape": "arc", "from": [0, 0], "to": [0.1, 0], "through": [0.05, 0.05]}]); assert code(r) == "REGEN_ERROR" and "too close" in r["error"]["message"] and closed(), r; ok("an arc Onshape would ignore is refused")
     r = edit("edit_sketch", plane="Top", draw=[{**hole, "diameter": "0.1 mm"}]); assert r["ok"] and tool("get_sketch", sketch=r["feature_id"])["entities"][0]["radius"] == 0.05, r; ok("a tiny circle is drawn")
+    # ---- building on what exists ----
+    wall = {"key": "wall", "shape": "line", "from": [0, 0], "to": [0, 80]}; ball = {"key": "ball", "shape": "circle", "center": [45, 40], "diameter": "90 mm"}
+    r = edit("edit_sketch", plane="Top", name="Shot", draw=[wall, ball], constraints=[{"type": "tangent", "items": ["ball", "wall"]}]); assert r["ok"], r; shot = r
+    at = lambda item: {"sketch": "Shot", "item": shot["names"][item]}
+    wheel = {"key": "wheel", "shape": "circle", "center": [115, 60], "rough_diameter": 50}
+    js("mock.log=[];mock.directions=[]")
+    r = edit("edit_sketch", plane="Top", name="Wheel", draw=[wheel, {"key": "path", "shape": "use", "of": at("wall"), "construction": True}],
+             constraints=[{"type": "tangent", "items": ["wheel", at("ball")]}, {"type": "coincident", "items": ["path.start", "Front"]}],
+             dimensions=[{"items": ["wheel.center", at("ball.center")], "value": "75 mm"}, {"items": ["wheel.center", at("ball.center")], "value": "70 mm", "direction": "horizontal"}, {"items": [at("ball.center"), "wheel.center"], "value": "20 mm", "direction": "vertical"}, {"items": ["wheel.center", "JV1"], "value": "35 mm", "direction": "aligned"}])
+    assert r["ok"] and "warning" not in r and len(r["dimensions"]) == 4, r
+    log = js("mock.log"); far = "X:" + shot["feature_id"] + "/"
+    assert log == [["USE", far + shot["names"]["wall"]], ["TANGENT", ["S:" + r["names"]["wheel"], far + shot["names"]["ball"]]], ["COINCIDENT", ["S:" + r["names"]["path.start"], "PFRONT"]]], log
+    assert js("mock.directions") == ["MINIMUM", "HORIZONTAL", "VERTICAL", "MINIMUM"], js("mock.directions"); ok("a second sketch is tied to the first, a plane and a part")
+    ok("two points far apart get one straight distance, and x or y only when asked")
+    assert any("of Shot" in x for x in r["linked_to"]) and "Front" in r["linked_to"] and "not_attached" not in r, r
+    assert len(r["placed_by_x_and_y"]) == 1, r
+    loose = {"key": "peg", "shape": "circle", "center": [80, 60], "diameter": "5 mm"}
+    r = edit("edit_sketch", preview=True, answer=None, plane="Top", draw=[loose]); assert r["preview"]["linked_to"] == [] and r["preview"]["not_attached"][0]["same_place_as"]["id"] == "JV1", r
+    r = edit("edit_sketch", preview=True, answer=None, plane="Top", draw=[loose], constraints=[{"type": "coincident", "items": ["peg.center", "JV1"]}]); assert "not_attached" not in r["preview"], r; ok("a point that only matches by number is reported, an attached one is not")
+    for bad, want in [(dict(plane="Top", draw=[wheel], constraints=[{"type": "tangent", "items": [at("ball"), at("wall")]}]), "INVALID_PARAMETER"), (dict(plane="Top", draw=[wheel], constraints=[{"type": "tangent", "items": ["wheel", {"sketch": "Shot", "item": "nope"}]}]), "NOT_FOUND"),
+                      (dict(plane="Top", draw=[wheel], constraints=[{"type": "tangent", "items": ["wheel", "Shot"]}]), "INVALID_PARAMETER"), (dict(sketch="Base", draw=[wheel], constraints=[{"type": "tangent", "items": ["wheel", at("ball")]}]), "INVALID_PARAMETER"),
+                      (dict(plane="Top", draw=[{"key": "c", "shape": "circle", "center": [0, 0]}]), "INVALID_PARAMETER"), (dict(plane="Top", draw=[{"key": "c", "shape": "use", "of": "nope"}]), "NOT_FOUND")]:
+        r = edit("edit_sketch", answer=None, **bad); assert code(r) == want, (bad, r)
+    ok("wrong outside references are refused before asking")
+    js("mock.hidden=true"); r = edit("edit_sketch", plane="Top", draw=[wheel], constraints=[{"type": "tangent", "items": ["wheel", at("ball")]}]); js("mock.hidden=false")
+    assert code(r) == "UNAVAILABLE" and "Nothing was changed" in r["error"]["message"] and closed(), r; ok("a sketch that is not shown is named, not guessed")
     assert js("mock.input") == 0; ok("no click or key reached the page")
 finally:
     run("stop")

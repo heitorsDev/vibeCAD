@@ -302,7 +302,13 @@ Fields that need more than typing are the main risk for "generic": document pick
 | Change an existing dimension | Open the sketch, edit the value | Open |
 | Complex profiles | FeatureScript sketch | Open |
 
-Drawn points need a 3D-to-screen conversion. The first attempt was about 5 px off, so it must be calibrated. After drawing, exact sizes always come from dimensions, never from pointer position.
+**Building on what exists.** A sketch should follow the sketches and parts it belongs to, as a designer would draw it, not repeat their positions as numbers. The function names and rules below were read in Onshape's page script on 2026-12-30 and run only on the stand-in. **They have not run in real Onshape yet.**
+
+- Constraints and dimensions of `edit_sketch` take items outside the sketch: `{sketch, item}`, an edge, vertex or face, or a plane. At least one item must be in the sketch, and nothing may come later in the feature list.
+- Shape `use` calls Onshape's "use" with the item selected, which copies the curve and keeps it linked.
+- `rough_diameter`, `rough_width` and `rough_height` draw without a dimension, for sizes that constraints decide.
+- Onshape decides what a dimension between two points measures by its label: between them it is the straight distance, above or below it is horizontal, beside it is vertical. vibeCAD puts the label between them unless a direction is asked for. Before, points far apart got a horizontal or vertical dimension without a word.
+- The answer lists `linked_to`, `placed_by_x_and_y`, and `not_attached`: new points that are exactly where existing geometry is, with nothing that keeps them there. These are hints and never block an edit.
 
 ### 9.3 Custom FeatureScript
 
