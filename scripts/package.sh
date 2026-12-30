@@ -18,7 +18,10 @@ mkdir -p target/release dist
 case "${TARGET}" in
   *windows*)
     cp "target/${TARGET}/release/vibecad.exe" target/release/
-    cp target/release/vibecad.exe dist/vibecad-windows-x86_64.exe
+    iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+    [ -x "${iscc}" ] || choco install innosetup --yes --no-progress
+    # Without this, Git Bash turns the options into paths.
+    MSYS2_ARG_CONV_EXCL="*" "${iscc}" /Qp "/DAppVersion=${VERSION}" scripts/windows-setup.iss
     ;;
   *linux*)
     cp "target/${TARGET}/release/vibecad" target/release/
