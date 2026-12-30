@@ -22,6 +22,7 @@ Gives coding agents live context from Onshape, and tools to edit the model with 
 | anything else | none |
 
 - `ci.yml` is the merge gate, on Linux and Windows. `release.yml` builds both programs, then tags and publishes them. A failed build publishes nothing.
+- To try a branch before merging, push it as `rc/<branch>`, for example `git push origin feat/x:rc/feat/x`. `candidate.yml` tests it and publishes a pre-release such as `0.2.0-rc.1`. Its tag has no `v`, so it never counts as the latest version.
 - Never create tags or releases by hand, and never bump `version` in `Cargo.toml` or `plugin.json`: `scripts/package.sh` writes it while building.
 - The rule is `src/release/next-version.ts`, taken unchanged from `heitorsdev-template`, like `bin/next-version.ts` and `scripts/verify-release.sh`. Before changing any of them or `release.yml`, run `node --test "src/**/*.test.ts"` and `scripts/verify-release.sh`.
 

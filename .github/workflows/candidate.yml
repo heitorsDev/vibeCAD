@@ -1,0 +1,102 @@
+name: candidate
+
+# Pushing `rc/<branch>` publishes that branch as a pre-release, without touching `main`.
+on:
+  push:
+    branches:
+      - "rc/**"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: candidate
+  cancel-in-progress: false
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Resolve the candidate version
+        id: version
+        run: |
+          set -euo pipefail
+          LATEST="$(git tag --list 'v*' --sort=-v:refname | head -n 1)"
+          LATEST="${LATEST#v}"
+          NEXT="$(node bin/next-version.ts "${LATEST:-0.0.0}" "${GITHUB_REF_NAME#rc/}")"
+          LAST="$(git tag --list "${NEXT}-rc.*" | sed 's/.*-rc\.//' | sort -n | tail -n 1)"
+          echo "version=${NEXT}-rc.$(( ${LAST:-0} + 1 ))" | tee -a "${GITHUB_OUTPUT}"
+
+  build:
+    name: build ${{ matrix.target }}
+    needs: version
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo test --locked
+      - env:
+          NEW_VERSION: ${{ needs.version.outputs.version }}
+        run: bash scripts/package.sh "${NEW_VERSION}" ${{ matrix.target }}
+      - name: end-to-end tests
+        env:
+          VIBECAD_CHROMIUM: ${{ runner.os == 'Linux' && 'google-chrome-stable' || '' }}
+        run: |
+          [ -n "${VIBECAD_CHROMIUM}" ] || unset VIBECAD_CHROMIUM
+          failed=0
+          for t in mock gate session terminal tools features sketch; do
+            echo "::group::${t}"
+            python tests/${t}_e2e.py || { failed=1; echo "::error::${t}_e2e.py failed"; }
+            echo "::endgroup::"
+          done
+          exit ${failed}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum -- * | tee ../SHA256SUMS && mv ../SHA256SUMS .
+      # The tag has no leading `v`: release.yml counts from the newest `v*` tag, which must stay a
+      # final release. A pre-release is never "latest", so installs and updates do not pick it up.
+      - name: Create the pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEW_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          gh release create "${NEW_VERSION}" --repo "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" \
+            --prerelease --generate-notes --title "vibeCAD ${NEW_VERSION}" dist/*
