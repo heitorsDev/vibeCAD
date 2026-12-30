@@ -133,12 +133,40 @@ try:
     r = edit("manage_tab", action="rename", tab="Assembly 1", name="Gearbox"); assert r["ok"] and r["tab"]["name"] == "Gearbox", r; ok("rename a tab")
     r = edit("manage_tab", action="duplicate", tab="Part Studio 1"); assert r["ok"] and r["tab"]["name"] == "Part Studio 1 - Copy", r; ok("duplicate a tab")
 
+    # ---- other documents ----
+    link = "https://cad.onshape.com/documents/da5fe16b33cc63bf8b9e7e78/"
+    for bad, want in [(dict(document="https://example.com/documents/da5fe16b33cc63bf8b9e7e78"), "INVALID_PARAMETER"), (dict(document="f" * 24), "NOT_FOUND"), (dict(document="0" * 24), "NOT_FOUND"), (dict(document=link + "v/" + "a" * 24), "NOT_FOUND")]:
+        r = edit("insert_instance", answer=None, part="Servo V2", **bad); assert code(r) == want, (bad, r)
+    ok("documents that are missing, private or without a version are said before asking")
+    r = edit("insert_instance", part="Servo V2", document=link + "w/" + "b" * 24 + "/e/5b44a050e0b24df3e47c76dc"); assert r["ok"] and r["instances"][0]["name"].startswith("Servo V2") and js("mock.version") == "V2", r; edit("undo_change", change_id=r["change_id"])
+    r = edit("insert_instance", part="Servo V1", tab="Servos", document=link + "v/dc1a15dae669d740ea2d5551"); assert r["ok"] and js("mock.version") == "V1", r; edit("undo_change", change_id=r["change_id"]); ok("a part of another document, in its latest or a given version")
+    r = edit("insert_instance", part="Part 1", tab="c1"); assert r["ok"], r; edit("undo_change", change_id=r["change_id"]); ok("this document is offered again afterwards")
+
     # ---- part studio ----
     assert tool("open_tab", tab="c1")["ok"]
     r = tool("render_view", view="top"); assert r["ok"] and r["image"] and js("mock.keys.join()") == "shift+5,f", (r.get("error"), js("mock.keys.join()")); ok("a picture from the top")
     s = tool("highlight", items=["JIK"]); assert s["selected"] == ["JIK"], s
+    feats = lambda: [f["name"] for f in tool("get_model")["features"]]; had = feats()
+    r = edit("derive_part", answer=None, preview=True, part="Part 2"); assert r["applied"] is False and [p["name"] for p in r["preview"]["new_parts"]] == ["Servo"] and feats() == had, r; ok("bringing a part into a Part Studio can be tried first")
+    r = edit("derive_part", part="Part 2", name="Servo body"); assert r["ok"] and js("mock.derived") == "Part 2" and r["name"] == "Servo body" and [p["name"] for p in r["new_parts"]] == ["Servo"], r
+    u = edit("undo_change", change_id=r["change_id"]); assert u["ok"] and feats() == had, u; js("extra=false"); ok("a part is brought into a Part Studio, named, and undone")
+    r = edit("derive_part", part="Servo V2", document=link); assert r["ok"] and js("mock.derived") == "Servo V2", r; edit("undo_change", change_id=r["change_id"]); js("extra=false"); ok("also from another document")
+    r = edit("derive_part", part="Nope"); assert code(r) == "NOT_FOUND" and r["error"]["applied"] is False and feats() == had, r
+    js("mock.refuseDerive=true"); r = edit("derive_part", part="Part 2"); js("mock.refuseDerive=false"); assert code(r) == "REGEN_ERROR" and r["error"]["applied"] is False and feats() == had, r; ok("a part that is missing or refused leaves nothing behind")
     r = tool("open_tab", tab="Feature Studio 1"); assert r["ok"] and r["opened"]["open"], r; ok("open a tab")
     assert code(tool("get_assembly")) == "UNSUPPORTED"
+
+    # ---- import ----
+    part = pathlib.Path(T, "2004-0025 servo.step"); part.write_text("ISO-10303-21;"); other = pathlib.Path(T, "notes.txt"); other.write_text("private"); iges = pathlib.Path(T, "a.iges"); iges.write_text("x")
+    for bad, want in [(dict(path=str(other)), "UNSUPPORTED"), (dict(path="servo.step"), "INVALID_PARAMETER"), (dict(path=T + "/gone.step"), "NOT_FOUND"), (dict(path=str(iges)), "UNSUPPORTED"), (dict(path=str(other), file={"name": "x.step", "size": 1}), "UNSUPPORTED")]:
+        r = edit("import_file", answer=None, **bad); assert code(r) == want, (bad, r)
+    ok("only CAD files that exist and Onshape can read are offered")
+    r = edit("import_file", answer="Deny", path=str(part)); assert code(r) == "DENIED" and js("mock.upload") is None, r; ok("nothing is uploaded without your yes")
+    r = edit("import_file", path=str(part), flatten=True); assert r["ok"] and r["applied"] and [(t["name"], t["type"]) for t in r["tabs"]] == [(part.name, "file"), (part.stem, "Part Studio")] and "next" in r, r
+    assert js("mock.upload") == {"name": part.name, "text": "ISO-10303-21;", "flat": True}, js("mock.upload"); ok("a STEP file is uploaded and its new tabs are returned")
+    js("mock.failUpload=true"); r = edit("import_file", path=str(part)); js("mock.failUpload=false"); assert code(r) == "REGEN_ERROR" and "could not upload" in r["error"]["message"], r; ok("a failed upload is said")
+    out = {}; rev = portable.settled(run); th = threading.Thread(target=lambda: out.update(raw_tool("import_file", revision=rev, path=str(part)))); th.start(); time.sleep(1); js("mock.upload=null"); part.write_text("ISO-10303-21; swapped"); press("Allow once"); th.join(40)
+    assert code(out) == "STALE_STATE" and js("mock.upload") is None, out; ok("a file that changed after the question is not uploaded")
 
     holds[0] = False; assert not moved, moved; ok("the revision in a reply is the current one")
 

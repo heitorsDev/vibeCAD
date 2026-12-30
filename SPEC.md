@@ -286,7 +286,8 @@ All feature types below were read from the live page. "Generic" means `add_featu
 | Flex PCB | `pcbStart` `pcbEnd` | Generic |
 | Frames | `frame` `frameTrim` `gusset` `endcap` `cutlist` | Generic; profile picker **Open** |
 | Data | `assignVariable` `variableStudioAssignVariable` `queryVariable` `nameEntity` `tag` | Generic |
-| Import | `importDerived` `importForeign` `decal` | Needs a document or file picker. **Open** |
+| Bring in a part | `importDerived` | `derive_part`, from this or another document: Built 2026-12-30, tested on the mock. **Not yet run in real Onshape** |
+| Import | `importForeign` `decal` | Needs a file picker. **Open** (`import_file` covers CAD files) |
 | Sketch | `newSketch` | `edit_sketch`, section 9.2 |
 
 Not every definition is offered to users directly; `list_feature_types` returns only what tool search offers.
@@ -337,8 +338,9 @@ Sprocket, Assembly mirror, Auto Layout, Belt Gen, Chain Gen, Pocket, Spring, C2C
 |---|---|---|
 | Read instances, positions and mates | `get_assembly` | Tested, also with several copies of one part |
 | Insert parts, several copies at once | Onshape's insert function | `insert_instance`: Tested, with parts, assemblies and configurations chosen from a list. Configuration inputs that are numbers, text or checkboxes are Open, and refused |
+| Bring in a CAD file | Onshape's upload service | `import_file`: Built 2026-12-30, tested on the mock. **Not yet run in real Onshape**, but on, because the user asked for it in a release candidate |
 | Standard content | Onshape's standard content service | `find_standard_part`, `insert_standard_part`: Tested with an ISO 4762 screw |
-| Insert from other documents | `getInsertables` with a document and version | Seen. Open |
+| Insert from other documents | Onshape's part picker, switched to that document | `document` of `insert_instance`: Built 2026-12-30, tested on the mock. **Not yet run in real Onshape** |
 | Mates (fastened and other types) | `mate` | `add_mate`: all eight types Tested |
 | Mate inputs chosen by reference | Point given to the open mate dialog | Tested: `face_centre`, `circle_centre`, `axis_top`, `axis_middle`, `axis_bottom`, `edge_midpoint`, `vertex` |
 | Offsets, limits, turning a part around | `mate` parameters | Tested |

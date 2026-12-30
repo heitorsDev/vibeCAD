@@ -116,19 +116,17 @@
   }
 
   // ---- insert ----
-  plans.insert_instance = ({ part, count = 1, tab, configuration }) => {
+  plans.insert_instance = async (a) => {
     need("Assembly"); checkFree();
-    if (typeof part !== "string" || !part.trim()) stop("INVALID_PARAMETER", "part must be the name of a part or assembly in this document");
-    if (tab !== undefined && typeof tab !== "string") stop("INVALID_PARAMETER", "tab must be the name or ID of a tab");
+    const { count = 1 } = a;
     if (!Number.isInteger(count) || count < 1 || count > 50) stop("INVALID_PARAMETER", "count must be a whole number from 1 to 50");
-    if (configuration !== undefined && (!configuration || typeof configuration !== "object" || Array.isArray(configuration))) stop("INVALID_PARAMETER", "configuration must be an object of name: value");
-    const setup = Object.entries(configuration ?? {}).map(([k, v]) => `${k} ${v}`).join(", ");
-    return { ...where(), subjects: ["current_document"], count, changes: [{ what: "Insert from this document", from: "", to: `${count > 1 ? `${count} × ` : ""}${part}${tab ? ` from ${tabName(tab) ?? tab}` : ""}${setup ? `, ${setup}` : ""}` }] };
+    const wish = await partWish(a);
+    return { ...where(), subjects: [wish.subject], count, wish, changes: [{ what: wish.other ? "Insert from another document" : "Insert from this document", from: "", to: `${count > 1 ? `${count} × ` : ""}${wish.text}` }] };
   };
   edits.insert_instance = async (a) => {
-    const { count } = plans.insert_instance(a);
+    const { count, wish } = await plans.insert_instance(a);
     if (a.preview) stop("UNSUPPORTED", "Inserting has no preview");
-    const now = await act.insertInstances(a.part, count, a.tab, a.configuration);
+    const now = await act.insertInstances(wish, count);
     if (now.length !== count) stop("BRIDGE_ERROR", `Expected ${count} new instances but found ${now.length}. Read the assembly again.`);
     return { applied: true, instances: now.map(instance), note: "They are free to move until they are fixed or mated.",
       undo: { tool: "organize_instances", args: { action: "delete", items: now } } };

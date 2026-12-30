@@ -3,6 +3,7 @@ use crate::browser::Pipe;
 use crate::daemon::{accept, current, front_session, now_ms, update_headers, State};
 use crate::gate::{Decision, Gate, Mode, Request, Rules};
 use serde_json::{json, Value};
+use std::path::Path;
 use std::sync::{mpsc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -50,6 +51,46 @@ fn fail(code: &str, message: impl Into<String>) -> Value {
     json!({ "ok": false, "error": { "code": code, "message": message.into() } })
 }
 
+/// CAD formats that Onshape can read. An agent may offer nothing else for upload, whatever the file is called.
+const CAD_FILES: [&str; 27] = ["step", "stp", "iges", "igs", "x_t", "x_b", "xmt_txt", "xmt_bin", "sldprt", "sldasm", "stl", "obj", "3mf", "gltf", "glb", "ipt", "iam", "prt", "asm",
+    "catpart", "catproduct", "cgr", "sat", "sab", "jt", "3dm", "par"];
+
+/// A file on this computer that an agent wants to bring into the document.
+struct Upload {
+    path: String,
+    folder: String,
+    /// What the page is told: it can check that it got the approved file.
+    about: Value,
+}
+
+impl Upload {
+    fn find(path: &str) -> Result<Upload, (&'static str, String)> {
+        let p = Path::new(path);
+        if !p.is_absolute() {
+            return Err(("INVALID_PARAMETER", "path must be the full path of a file on this computer".into()));
+        }
+        // Follows links, so that a link called part.step cannot stand for another kind of file.
+        let real = p.canonicalize().map_err(|_| ("NOT_FOUND", format!("There is no file {path}")))?;
+        let cad = |p: &Path| p.extension().and_then(|e| e.to_str()).is_some_and(|e| CAD_FILES.contains(&e.to_lowercase().as_str()));
+        if !cad(p) || !cad(&real) {
+            return Err(("UNSUPPORTED", format!("Only CAD files can be imported: {}", CAD_FILES.join(", "))));
+        }
+        let about = real.metadata().ok().filter(|m| m.is_file() && m.len() > 0).ok_or(("INVALID_PARAMETER", format!("{path} is empty or not a file")))?;
+        let modified = about.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
+        let folder = p.parent().map(|d| d.display().to_string()).unwrap_or_default();
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        Ok(Upload { path: path.into(), folder, about: json!({ "name": name, "size": about.len(), "modified": modified }) })
+    }
+
+    /// The browser reads the file itself, so its size does not matter here.
+    fn hand_over(&self, session: &str, pipe: &Pipe) -> Result<(), String> {
+        let limit = Duration::from_secs(10);
+        let input = pipe.call(Some(session), "Runtime.evaluate", json!({ "expression": "window.__osb.fileInput()" }), limit)?;
+        let id = input["result"]["objectId"].as_str().ok_or("the page did not answer")?;
+        pipe.call(Some(session), "DOM.setFileInputFiles", json!({ "files": [self.path], "objectId": id }), limit).map(|_| ())
+    }
+}
+
 pub struct Answer {
     pub choice: String,
     pub note: String,
@@ -95,8 +136,27 @@ pub fn run(call: &Value, state: &Mutex<State>, turn: &Mutex<()>, pipe: &Pipe) ->
         page_args = json!({});
         call["args"] = json!({});
     }
+    let upload = if page_tool == "import_file" {
+        match Upload::find(page_args["path"].as_str().unwrap_or("")) {
+            Ok(u) => {
+                page_args.as_object_mut().unwrap().shift_remove("path");
+                page_args["file"] = u.about.clone();
+                Some(u)
+            }
+            Err((code, why)) => return fail(code, why),
+        }
+    } else {
+        None
+    };
     let file_tool = crate::levels::handles(&page_tool);
     let in_page = |method: &str, limit: Duration| {
+        if let (Some(u), "apply") = (&upload, method) {
+            if let Err(e) = u.hand_over(&session, pipe) {
+                let mut out = fail("BRIDGE_ERROR", format!("The file could not be given to Onshape: {e}"));
+                out["error"]["applied"] = json!(false);
+                return out;
+            }
+        }
         if file_tool {
             let target = current(&state.lock().unwrap())["target"].clone();
             return crate::levels::run(method, &page_args, &target);
@@ -107,6 +167,9 @@ pub fn run(call: &Value, state: &Mutex<State>, turn: &Mutex<()>, pipe: &Pipe) ->
         let report = out.as_object_mut().and_then(|o| o.shift_remove("page_report")).unwrap_or_default();
         if report["target"].is_object() {
             accept(&mut state.lock().unwrap(), pipe, session.clone(), report);
+        }
+        if let (Some(u), Some(change)) = (&upload, out["changes"].get_mut(0)) {
+            change["from"] = json!(u.folder);
         }
         out
     };
@@ -513,7 +576,7 @@ mod tests {
     #[test]
     fn tools_do_not_click_or_type() {
         let calls = ["press(", "click(", "input(", "choose(", "menu(", "dispatchEvent", "execCommand", "__osbInput", ".focus("];
-        for (file, text) in [("page.js", include_str!("page.js")), ("page_assembly.js", include_str!("page_assembly.js")), ("page_tabs.js", include_str!("page_tabs.js")),
+        for (file, text) in [("page.js", include_str!("page.js")), ("page_assembly.js", include_str!("page_assembly.js")), ("page_tabs.js", include_str!("page_tabs.js")), ("page_import.js", include_str!("page_import.js")),
             ("page_features.js", include_str!("page_features.js")), ("page_sketch.js", include_str!("page_sketch.js"))] {
             for (n, line) in text.lines().enumerate() {
                 let code = line.split(" // ").next().unwrap();
@@ -522,6 +585,28 @@ mod tests {
                 assert!(calls.iter().all(|c| !code.match_indices(c).any(|(at, _)| whole(c, at))), "{file}:{} works the interface: {}", n + 1, line.trim());
             }
         }
+    }
+
+    #[test]
+    fn only_cad_files_can_be_uploaded() {
+        let dir = std::env::temp_dir().join(format!("vibecad-upload-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, text: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, text).unwrap();
+            p.to_str().unwrap().to_string()
+        };
+        let (step, key) = (file("Servo 1.STEP", "ISO-10303-21;"), file("id_rsa", "secret"));
+        let u = Upload::find(&step).ok().unwrap();
+        assert!(u.about["name"] == "Servo 1.STEP" && u.about["size"] == 13 && u.about.get("path").is_none());
+        assert!(Upload::find(&key).is_err() && Upload::find("servo.step").is_err() && Upload::find(&file("empty.stl", "")).is_err());
+        assert!(Upload::find(dir.join("gone.step").to_str().unwrap()).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&key, dir.join("link.step")).unwrap();
+            assert!(Upload::find(dir.join("link.step").to_str().unwrap()).is_err());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

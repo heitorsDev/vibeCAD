@@ -548,6 +548,24 @@
       ...(unnamed ? { name_warning: unnamed } : {}), errors: model().regenErrors.errors.length, parts: parts(), undo: { tool: "organize_features", args: { action: "delete", feature: added[0] } } };
   };
 
+  plans.derive_part = async (a) => {
+    need("Part Studio"); checkFree(); findSpec("importDerived");
+    if (a.name !== undefined && (typeof a.name !== "string" || !a.name.trim() || a.name.length > 200)) stop("INVALID_PARAMETER", "name must be a short text");
+    const wish = await partWish(a);
+    return { ...where(), subjects: ["importDerived", wish.subject], affects: partNames(), wish, changes: [{ what: wish.other ? "Bring in from another document, linked" : "Bring in from this document, linked", from: "", to: wish.text }] };
+  };
+  edits.derive_part = async (a) => {
+    const { wish } = await plans.derive_part(a), had = new Set(partIds());
+    const brought = () => parts().filter((p) => !had.has(p.id));
+    const { preview, id } = await act.derivePart(wish, a.preview, () => ({ new_parts: brought() }));
+    if (preview) return { applied: false, preview };
+    let unnamed = null;
+    if (a.name) try { await act.renameFeature(id, a.name); } catch (e) { unnamed = `Added, but not renamed: ${e.message}`; }
+    await until(() => brought().length, 5000);
+    return { applied: true, feature_id: id, name: nodeName(findFeature(id)), error: problem(findFeature(id)), new_parts: brought(), ...(unnamed ? { name_warning: unnamed } : {}), errors: model().regenErrors.errors.length,
+      note: "It sits where it was in its own Part Studio. Move it with a transform feature, by reference to the geometry it belongs to.", undo: { tool: "organize_features", args: { action: "delete", feature: id } } };
+  };
+
   // ---- feature list ----
   const bar = () => attempt(() => model().getRollbackBarNodeIndex(), -1);
   const ORGANIZE = {
@@ -634,7 +652,7 @@
       const { place, document, subjects, always_ask, affects, changes } = await (plans[name] ?? stop("UNSUPPORTED", `${name} is not available`))(args ?? {});
       return { place, document, subjects, always_ask, affects, changes };
     })),
-    ...uiEntry,
+    ...uiEntry, fileInput,
     apply: (name, args) => answer(() => change(() => (edits[name] ?? stop("UNSUPPORTED", `${name} is not available`))(args ?? {}))),
   };
 })();

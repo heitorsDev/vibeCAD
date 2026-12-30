@@ -54,23 +54,23 @@ const openFeature=(n,fresh)=>{const id=n.getFeatureId(),f=feats.get(id),old=copy
   const P=key=>{const now=()=>f.parameters.find(p=>p.parameterId===key);if(!now())return null;const put=(k,v)=>later(()=>{now()[k]=v});
     return{key,getIsReadOnly:()=>false,setQuantityExpression:v=>put('expression',v),setEnumValue:v=>{if(['NEW','ADD'].includes(v))put('value',v)},setStringValue:v=>put('value',v),setBooleanValue:v=>{pending=v},confirmEditing:()=>put('value',pending)}};
   const bad=()=>/^13 /.test(f.parameters[0].expression);
-  const c={old,fresh,n,featureModel:{get:k=>k==='featureId'?id:k==='featureType'?f.featureType:k==='regenErrorMsg'?(bad()?'Extrude did not regenerate properly.':''):undefined,getParameter:P,getHasRegenError:bad},
+  const c={old,fresh,n,featureModel:{parameters:f.featureType==='importDerived'?[{},derived(f,later)]:[],get:k=>k==='featureId'?id:k==='featureType'?f.featureType:k==='regenErrorMsg'?(bad()?'Extrude did not regenerate properly.':''):undefined,getParameter:P,getHasRegenError:bad},
     isSketchFeatureController:()=>false,setSelectionFocusToParameter:p=>{focus=p.key},
     chosen:items=>{const p=focus&&f.parameters.find(x=>x.parameterId===focus);if(p?.queries)later(()=>{p.queries=items.filter(s=>s.selectionId!=='JIC').map(s=>s.selectionId==='S1'?{featureId:mock.wrongSketch?'S9':'S1',filterInnerLoops:true,deterministicIds:['REGION'],getMessageName:()=>'bsedit.GBTMIndividualSketchRegionQuery'}:{deterministicIds:[s.selectionId],getMessageName:()=>'bsedit.GBTMIndividualQuery'})})}};
   setTimeout(()=>{editor=c;$('#pop').replaceChildren(el('<div class="feature-dialog-main"><span class="ns-dialog-title">Extrude</span></div>'))},150)};
 list.eventObservable.subscribe(()=>editor?.chosen?.(list.items));
 const featureList={getActiveFeatureController:()=>editor,
   commitOrCancelAnyPendingEditsAndCloseFeatureDialog(how){const c=editor;if(!c)return;if(![0,1].includes(how))throw Error('bad code');editor=null;$('#pop').replaceChildren();const f=feats.get(c.n.getFeatureId());
-    if(how===0||/^7 /.test(f.parameters[0].expression))setTimeout(()=>{if(c.fresh){nodes=nodes.filter(x=>x!==c.n);feats.delete(c.n.getFeatureId());bar=nodes.length}else f.parameters=c.old;changed.fire()},500);else changed.fire()},
+    if(how===0||/^7 /.test(f.parameters[0].expression))setTimeout(()=>{if(c.fresh){extra=false;nodes=nodes.filter(x=>x!==c.n);feats.delete(c.n.getFeatureId());bar=nodes.length}else f.parameters=c.old;changed.fire()},500);else changed.fire()},
   sendRenameMsg(m){if(mock.deaf)return;if(m.nodeId!=='N'+m.featureId||m.elementId!=='c1')throw Error('bad rename');setTimeout(()=>{nodes.find(n=>n.id===m.featureId).attributes.name=m.newName;changed.fire()},60)},
   onNodeDelete(ns){setTimeout(()=>{nodes=nodes.filter(n=>!ns.includes(n));ns.forEach(n=>feats.delete(n.getFeatureId()));bar=nodes.length;changed.fire()},100)},
   onNodeSuppress(ids,on){setTimeout(()=>{nodes.filter(n=>ids.includes(n.getNodeId())).forEach(n=>n.suppressed=on);changed.fire()},100)},
   contextMenuRollbackBarReorder(n){setTimeout(()=>{bar=n?nodes.indexOf(n)+1:nodes.length;changed.fire()},100)}};
 const COMMANDS={CREATE_FEATURE:'command:createFeature',OPEN_FEATURE_WITH_ID:'command:openFeatureWithId',START_ASSEMBLY_TOOL:'a:tool',DELETE_MATE:'a:delMate',DELETE_ASSEMBLY_NODES:'a:del',TOGGLE_ASSEMBLY_NODE_FIXED:'a:fix',TOGGLE_ASSEMBLY_NODE_SUPPRESSED:'a:sup',TOGGLE_MATE_SUPPRESSED:'a:supMate',TOGGLE_ASSEMBLY_NODE_VISIBILITY:'a:vis'};
 const trigger=(c,a,ns)=>{if(open==='a1')return inAssembly(c,a,ns);if(open!=='c1')throw Error('wrong tab');if(c===COMMANDS.OPEN_FEATURE_WITH_ID)return openFeature(nodes.find(n=>n.getFeatureId()===a),false);if(c!==COMMANDS.CREATE_FEATURE)throw Error('unknown command '+c);
-  mock.created=[a,ns];const n=row('E'+seq++,'Extrude '+(nodes.length+1),a);nodes.push(n);bar=nodes.length;openFeature(n,true)};
+  mock.created=[a,ns];const n=a==='importDerived'?row('E'+seq++,'Derived 1',a,[{parameterId:'partStudio',getMessageName:()=>'bsedit.GBTMParameterReferencePartStudio'}]):row('E'+seq++,'Extrude '+(nodes.length+1),a);nodes.push(n);bar=nodes.length;openFeature(n,true)};
 const partBox={id:'JHD',name:'Part 1',isSolidBody:()=>true,bounds:{min:[0,0,0],max:[.02,.02,.025]}};
-const shown={bodyComponent:{idToMetaData:META,getBodyIds:()=>['JHD']},retrieveBodyMetaData:()=>partBox,getEntityBounds:studio.getEntityBounds};
+const shown={bodyComponent:{idToMetaData:META,getBodyIds:()=>extra?['JHD','JLD']:['JHD']},retrieveBodyMetaData:id=>id==='JLD'?{...partBox,id,name:'Servo'}:partBox,getEntityBounds:studio.getEntityBounds};
 const other={isAssembly:()=>false,isPartStudio:()=>open==='c1',getNodes:()=>[...nodes.slice(0,bar),{getRollbackBar:true},...nodes.slice(bar)],featureIdToFeature:feats,viewer:{getModelViewManagers:()=>({modelViewManagers:{a:{displayedPartStudio:shown}}})},
   getNodeModelFromFeatureId:id=>nodes.find(n=>n.getFeatureId()===id),getRollbackBarNodeIndex:()=>bar,computedDataProcessedSubject:changed,nodesChangedSubject:announced,isOperationInProgressSubject:subject(),regenErrors:{errors:[]}};
 const drawList=()=>{$('#side').replaceChildren(...open!=='a1'?[]:[el(`<div class="os-list-item is-instance" data-id="ROOT"><span>Assembly 1</span></div>`),
@@ -83,7 +83,7 @@ const inAssembly=(c,a,b)=>{const K=COMMANDS;if(c===K.START_ASSEMBLY_TOOL&&a==='m
     else for(const n of a){if(c===K.TOGGLE_ASSEMBLY_NODE_FIXED)n.fixed=b;else if(/^a:sup/.test(c))n.suppressed=b;else if(c===K.TOGGLE_ASSEMBLY_NODE_VISIBILITY&&[1,2].includes(b))n.hidden=b===1}redraw()},80)};
 const rename=m=>{if(m.elementId!=='a1'||m.nodeId!==m.featureId)throw Error('bad rename');setTimeout(()=>{const n=inst.find(x=>x.id===m.featureId),t=mates.find(x=>x.id===m.featureId);if(n)n.attributes.name_=m.newName+' <1>';else t.name_=m.newName;redraw()},60)};
 const treeList={
-  openInsertDialog(){const old=[...inst];setTimeout(()=>{AssemblyService.currentOpenAssemblyDialog={dialogId:'d1',old};$('#pop').replaceChildren(el('<div><span class="ns-dialog-title">Insert parts and assemblies</span></div>'));setTimeout(()=>{group.loaded=true},300)},80);group.loaded=false},
+  openInsertDialog(){SelectItemWidgetService.insertablesGroupsById.d1=[group];const old=[...inst];setTimeout(()=>{AssemblyService.currentOpenAssemblyDialog={dialogId:'d1',old};$('#pop').replaceChildren(el('<div><span class="ns-dialog-title">Insert parts and assemblies</span></div>'));setTimeout(()=>{group.loaded=true},300)},80);group.loaded=false},
   insertIntoAssembly([x],flags,drag,kinds){if(flags!==0||drag||!AssemblyService.currentOpenAssemblyDialog)throw Error('bad insert');if(mock.failInsert&&--mock.failInsert===0)return Promise.reject(Error('no room'));
     return new Promise(yes=>setTimeout(()=>{const p=x.insertable,n=mk('I'+seq++,`${p.name} <${inst.filter(i=>i.part===p.deterministicId).length+1}>`,p.deterministicId,[0,0,0]);if(x.standard)n.isStandardContent=()=>true;const v=x.configuration?.[0];if(v){n.size=v.value;n.setup={[v.parameterId]:{value:v.value}}}inst.push(n);redraw();yes({})},80))}};
 const shut=()=>{$('#pop').replaceChildren();AssemblyService.currentOpenAssemblyDialog=null};
@@ -106,8 +106,24 @@ const shelf={StandardContentService,$rootScope:{$on:(n,f)=>{if(n!=='INSERTABLE_R
   minimizeComponentSolveData:parameters=>({parameters}),solveComponent(p){this.isContentLoading=true;setTimeout(()=>{this.componentData=solved(p);this.isContentLoading=false},60)},
   initializeContent(tab,id){if(tab!=='a1'||id!=='doc:Cap screw')throw Error('bad content');this.componentData=null;this.solveComponent(null)},
   doInsertInternal(stack){if(stack!==0||!this.isInsertingComponentReference)throw Error('this would wait for a click');const [s,l]=this.componentData.parameters;setTimeout(()=>listeners.forEach(f=>f({},'w',{newSelections:[{insertable:{name:`Cap screw ${s.defaultValue} x ${l.defaultValue}`,deterministicId:'JLD'},standard:true}]})),80)}};
-const scopeTree={$$childHead:{$$childHead:null,$$nextSibling:{ctrl:shelf,$$childHead:null,$$nextSibling:null}}};
+// Another document: the picker's list is emptied and loads again, as in Onshape.
+const FAR='da5fe16b33cc63bf8b9e7e78',SHOP={id:FAR,name:'goBILDA parts'},VERSIONS=[{id:'dc1a15dae669d740ea2d5551',name:'V1'},{id:'dc1a15dae669d740ea2d5552',name:'V2'}];
+const DocumentService={get:id=>id===FAR?Promise.resolve(SHOP):id==='0'.repeat(24)?Promise.resolve({id,name:'Empty'}):Promise.reject({status:403})};
+const DocumentVersionResource={query:({documentId})=>answer(()=>documentId===FAR?VERSIONS:[])};
+const farGroup=v=>({loaded:false,getDocument:()=>SHOP,getIsLoaded(){return this.loaded},getElementInsertableViewModels(){return this.loaded?[{...item('Servos'),getElementId:()=>'5b44a050e0b24df3e47c76dc',getChildViewModels:()=>[item('Servo '+v.name,'JLD')]}]:[]}});
+const switchTo=(name,x)=>{if(name!=='SELECTOR_DOCUMENT_WORKSPACE_VERSION_FILTER_CHANGED'||x.releasedOnly||!SelectItemWidgetService.insertablesGroupsById[x.widgetId])throw Error('bad message');mock.version=x.workspaceOrVersion.name;const g=farGroup(x.workspaceOrVersion);SelectItemWidgetService.insertablesGroupsById[x.widgetId]=[g];setTimeout(()=>{g.loaded=true},250)};
+// ---- the Derived feature: its reference takes the choice as data ----
+const DERIVED={gbtSpec:{featureType:'importDerived',namespace:'',parameters:[]},getDisplayName:()=>'Derived',isFromStandardLibrary:()=>true,getNamespace:()=>''};
+const derived=(f,later)=>{let open=null;return{onSelectedReferencesChanged({newSelections:[s],userChangedSelection}){if(!userChangedSelection||!open)throw Error('bad choice');mock.derived=s.insertable.name;if(!mock.refuseDerive)later(()=>{Object.assign(f.parameters[0],{namespace:'e::m',partQuery:{queries:[{deterministicIds:[s.insertable.deterministicId]}]}});extra=true})},
+  openParameterSubdialog(){setTimeout(()=>{open='w'+seq++;group.loaded=true;SelectItemWidgetService.insertablesGroupsById[open]=[group]},100)},closeParameterSubdialog(){open=null},getIsParameterSubdialogOpen:()=>!!open,getSelectItemWidgetId:()=>open}};
+let extra=false;
+const scopeTree={$broadcast:(...a)=>switchTo(...a),$$childHead:{$$childHead:null,$$nextSibling:{ctrl:shelf,$$childHead:null,$$nextSibling:null}}};
 const SelectItemWidgetService={$rootScope:scopeTree,insertablesGroupsById:{d1:[group]},createInsertableSelection:(insertable,configuration)=>({insertable,configuration})};
+// ---- import: the file becomes a tab of its own, and later its parts another ----
+const UploadService={importFormats:{step:true,stl:false},uploadsById:{},failedUploadsById:{},TranslationOptionsService:{shouldSetYAxisUp:()=>null},
+  uploadFilesWithImportOptions([f],o){if(!(f instanceof File)||o.uploadType!==1||!o.insideDocument||!o.processingOptions.importWithinDocument||o.documentId!=='aaa'||o.workspaceId!=='bbb')throw Error('bad upload');if(mock.deafUpload)return;
+    const id='U'+seq++;f.text().then(text=>{mock.upload={name:f.name,text,flat:o.processingOptions.flattenAssemblies}});this.uploadsById[id]={};
+    setTimeout(()=>{if(mock.failUpload){this.failedUploadsById[id]={};return}TABS.push({id:'b'+id,name:f.name,icon:'blob'});setTimeout(()=>TABS.push({id:'p'+id,name:f.name.replace(/\.\w+$/,''),icon:'partstudio'}),400)},150)}};
 // ---- mates ----
 const P=(id,name,type,more={})=>({parameterId:id,parameterName:name,getMessageName:()=>'bsedit.GBTParameterSpec'+type,...more});
 const SPEC={gbtSpec:{featureType:'mate',parameters:[P('mateType','Mate type','Enum',{options:['FASTENED','REVOLUTE'],optionNames:['Fastened','Revolute'],defaultValue:{value:'FASTENED',getMessageName:()=>'bsedit.GBTMParameterEnum'}}),
@@ -146,8 +162,8 @@ document.body.append(el('<canvas width="300" height="200" tabindex="0" style="po
 document.body.append(el('<div class="is-button" style="position:absolute;right:0;top:300px" data-automation="content-pane-toggle-Extension-abc123" data-bs-original-title="Part Inserter">P</div>'));
 window.btTs={commands:COMMANDS,getCommandDispatcher:()=>({trigger}),selectionMgr:{getAllSelectionLists:()=>[list],getElementModelForUsage:()=>open==='a1'?assembly:other},
   selection:{createSelectionFromDeterministicId:(id,o)=>{const m=META[id];if(!m||open==='a1'&&!o)return null;return{selectionId:id,isFace:()=>!m.edge,isEdge:()=>!!m.edge,[m.kind]:()=>true,getPlanarNormal:()=>[0,0,m.z?1:-1]}}},
-  elements:{featureSpecs:{FeatureSpecManager:{getSingleton:()=>({getFeatureSpecSetForCurrentElement:()=>({getSpecs:()=>open==='c1'?[EXTRUDE,MINE]:[SPEC]})})}}},
-  injector:{AssemblyService,SelectItemWidgetService,FeatureScriptNoticeService:{getIsNoticePaneOpen:()=>pane},ElementService:{getCurrentElementCollection:()=>[...TABS,{id:'c2',name:'Part Studio 2'}].map(t=>({attributes:{elementId:t.id,name:t.name},viewer:t.id==='c1'?viewer:undefined})),
+  elements:{featureSpecs:{FeatureSpecManager:{getSingleton:()=>({getFeatureSpecSetForCurrentElement:()=>({getSpecs:()=>open==='c1'?[EXTRUDE,MINE,DERIVED]:[SPEC]})})}}},
+  injector:{UploadService,DocumentService,DocumentVersionResource,AngularEventService:{ensureDigest(){}},AssemblyService,SelectItemWidgetService,FeatureScriptNoticeService:{getIsNoticePaneOpen:()=>pane},ElementService:{getCurrentElementCollection:()=>[...TABS,{id:'c2',name:'Part Studio 2'}].map(t=>({attributes:{elementId:t.id,name:t.name},isPartStudio:()=>t.icon==="partstudio",isAssembly:()=>t.icon==="assembly",viewer:t.id==='c1'?viewer:undefined})),
     getDocumentController:()=>({getActiveFeatureListController:()=>open==='c1'?featureList:null,getActiveMateListController:()=>mateListController,getActiveAssemblyTreeController:()=>treeList})}}};
 draw();
 </script>
