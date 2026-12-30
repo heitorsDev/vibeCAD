@@ -6,6 +6,7 @@ description = "Live Onshape context for coding agents"
 
 [dependencies]
 toml = "0.9"
+sha2 = "0.10"
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [target.'cfg(unix)'.dependencies]

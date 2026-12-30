@@ -5,6 +5,8 @@ on:
   push:
     branches:
       - "release/**"
+      # For testing a branch, and its installer, without a pull request or a release.
+      - "try/**"
 
 env:
   PYTHONUTF8: "1"
@@ -46,12 +48,18 @@ jobs:
         run: |
           [ -n "${VIBECAD_CHROMIUM}" ] || unset VIBECAD_CHROMIUM
           failed=0
-          for t in mock gate session terminal tools features sketch; do
+          for t in mock gate session terminal tools features sketch update; do
             echo "::group::${t}"
             python tests/${t}_e2e.py || { failed=1; echo "::error::${t}_e2e.py failed"; }
             echo "::endgroup::"
           done
           exit ${failed}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.target }}
+          path: dist/
+          retention-days: 7
       - name: install from the package
         if: runner.os == 'Linux'
         run: |

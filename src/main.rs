@@ -10,6 +10,7 @@ mod platform;
 mod style;
 mod terminal;
 mod tools;
+mod update;
 
 use std::process::ExitCode;
 

@@ -119,6 +119,29 @@ pub fn command(program: &Path) -> Result<Command, String> {
     Ok(Command::new(program))
 }
 
+/// What a release has for this system.
+pub const PACKAGE: &str = "vibecad-linux-x86_64.tar.gz";
+
+pub fn curl() -> Command {
+    Command::new("curl")
+}
+
+/// Where install.sh puts the program.
+pub fn installed() -> Option<PathBuf> {
+    Some(home()?.join(".local/bin/vibecad")).filter(|p| runnable(p))
+}
+
+/// Installs a downloaded release with its own installer. The running program keeps its old file.
+pub fn install(package: &Path, dir: &Path) -> Result<(), String> {
+    crate::update::run(Command::new("tar").arg("-xzf").arg(package).arg("-C").arg(dir))?;
+    crate::update::run(Command::new("bash").arg(dir.join("vibecad/install.sh"))).map(|_| ())
+}
+
+/// Lets the program outlive the terminal that vibeCAD was started from.
+pub fn detach(cmd: &mut Command) {
+    cmd.process_group(0);
+}
+
 /// A program in a pseudo-terminal.
 pub struct Pty {
     /// Also the process group.

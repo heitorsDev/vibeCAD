@@ -40,6 +40,7 @@ You ──► Chromium app window (dedicated profile) ── Onshape
 - **Agent terminal (built):** the real Claude Code or Codex terminal on the right, and a box to ask about the selection in place. See "Agent terminal" below.
 - **Style (built):** wallpaper glass, Onshape as an inset card, and Onshape recoloured to match. See "Style" below.
 - **Activity (built):** how edits run, the permission rules, and the log of changes by agents.
+- **Settings (built):** the version and updates. `src/update.rs` asks GitHub for the list of releases, with nothing about you or the document, and compares versions. A click downloads the file, checks it against GitHub's SHA-256 and runs the normal installer while vibeCAD stays open; a restart then opens the new version. Agents have no tool or command for it. The files are not signed, so the trust is in GitHub and its HTTPS. This works only while the repository is public.
 - **Plugin:** a Claude Code plugin with the MCP connection, prompt hook and skill, installed at user scope.
 
 ### Agent terminal

@@ -152,6 +152,32 @@ fn shim_target(text: &str) -> Option<&str> {
     [".exe", ".js", ".cjs", ".mjs"].iter().any(|e| inside.to_ascii_lowercase().ends_with(e)).then_some(inside)
 }
 
+/// What a release has for this system.
+pub const PACKAGE: &str = "vibecad-setup-x86_64.exe";
+
+/// Part of Windows since 2018.
+pub fn curl() -> Command {
+    let system = std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join(r"System32\curl.exe"));
+    let mut c = Command::new(system.unwrap_or_else(|| "curl.exe".into()));
+    c.creation_flags(CREATE_NO_WINDOW);
+    c
+}
+
+/// Where the installer puts the program.
+pub fn installed() -> Option<PathBuf> {
+    Some(local().ok()?.join(r"Programs\vibeCAD\vibecad.exe")).filter(|p| p.is_file())
+}
+
+/// Runs the downloaded installer without a window. It moves the running program's file aside.
+pub fn install(package: &Path, _: &Path) -> Result<(), String> {
+    crate::update::run(Command::new(package).args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])).map(|_| ())
+}
+
+/// No console, or one would show.
+pub fn detach(cmd: &mut Command) {
+    cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+}
+
 fn wide(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain([0]).collect()
 }

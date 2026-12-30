@@ -22,7 +22,9 @@ Gives coding agents live context from Onshape, and tools to edit the model with 
 | anything else | none |
 
 - `ci.yml` is the merge gate, on Linux and Windows. `release.yml` builds both programs, then tags and publishes them. A failed build publishes nothing.
-- To try a branch before merging, push it as `rc/<branch>`, for example `git push origin feat/x:rc/feat/x`. `candidate.yml` tests it and publishes a pre-release such as `0.2.0-rc.1`. Its tag has no `v`, so it never counts as the latest version.
+- To test a branch on both systems without publishing, push it as `try/<branch>`. The run keeps the installers for 7 days.
+- To try a branch before merging, push it as `rc/<branch>`, for example `git push origin feat/x:rc/feat/x`. `candidate.yml` tests it and publishes a pre-release such as `0.2.0-rc.1`. Its tag has no `v`, so it never counts as the latest version. People who switched on release candidates in Settings are offered it.
+- `src/update.rs` finds a release by the names of its files, `PACKAGE` in `src/platform/`, and needs GitHub's checksum. Renaming a file strands installed versions.
 - Never create tags or releases by hand, and never bump `version` in `Cargo.toml` or `plugin.json`: `scripts/package.sh` writes it while building.
 - The rule is `src/release/next-version.ts`, taken unchanged from `heitorsdev-template`, like `bin/next-version.ts` and `scripts/verify-release.sh`. Before changing any of them or `release.yml`, run `node --test "src/**/*.test.ts"` and `scripts/verify-release.sh`.
 
@@ -37,6 +39,7 @@ python3 tests/terminal_e2e.py                        # terminal, inline box and 
 python3 tests/tools_e2e.py                           # assembly, FeatureScript and tab tools, on a mock of Onshape
 python3 tests/features_e2e.py                        # feature edits and undo, on a stand-in for Onshape's feature functions
 python3 tests/sketch_e2e.py                          # edit_sketch, on a stand-in for Onshape's sketch functions
+python3 tests/update_e2e.py                          # updates, with the real installer and a stand-in for GitHub (on Windows only in CI)
 ```
 
 `./install.sh` installs the binary, launcher entry and Claude Code plugin. A running window keeps the old version until it is reopened.

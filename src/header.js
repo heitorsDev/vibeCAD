@@ -1,4 +1,4 @@
-// The options bar above Onshape, the approval card and the Activity and Style panels.
+// The options bar above Onshape, the approval card and the Activity, Style and Settings panels.
 const appShown = () => [...document.querySelectorAll("nav.navbar, form, input")].some((e) => e.getClientRects().length > 0);
 const control = (action) => window.__osbControl(action);
 // terminal.js replaces this to follow the state and the style.
@@ -23,10 +23,15 @@ const activity = make("button", { type: "button", textContent: "Activity" });
 onClick(activity, () => { open = open === "activity" ? null : "activity"; draw(); });
 const styling = make("button", { type: "button", textContent: "Style" });
 onClick(styling, () => { open = open === "style" ? null : "style"; draw(); });
+const settings = make("button", { type: "button", textContent: "Settings" });
+onClick(settings, () => { open = open === "settings" ? null : "settings"; draw(); });
+// Shown while there is something to install or to restart.
+const news = make("button", { type: "button", className: "news", hidden: true });
+onClick(news, () => { open = "settings"; draw(); });
 // terminal.js puts its buttons here.
 const slot = make("span", { className: "slot" });
 const yolo = make("b", { className: "yolo", textContent: "YOLO", title: "Agents change the model without asking. Change this under Activity.", hidden: true });
-const bar = make("div", { className: "bar" }, make("span", { className: "logo" }, "vibe", make("b", { textContent: "CAD" })), toggle, label, yolo, detail, read, slot, activity, styling, documents, reload);
+const bar = make("div", { className: "bar" }, make("span", { className: "logo" }, "vibe", make("b", { textContent: "CAD" })), toggle, label, yolo, detail, read, news, slot, activity, styling, settings, documents, reload);
 const card = make("div", { className: "panel pop card", hidden: true }), panel = make("div", { className: "panel pop", hidden: true });
 let open = null, cardId = null, panelText = "";
 const send = (msg) => control(JSON.stringify(msg));
@@ -61,8 +66,9 @@ function drawCard() {
 const MODES = { plan: ["Plan", "Agents can look and suggest, but change nothing"], ask: ["Ask", "Each edit asks you, unless a rule allows it"], "accept-edits": ["Accept edits", "Edits run directly. Deleting and similar still ask"], yolo: ["Yolo", "Nothing asks, not even deleting. Rules under Never allowed still hold"] };
 function drawPanel() {
   panel.hidden = !open;
-  activity.setAttribute("aria-expanded", String(open === "activity")); styling.setAttribute("aria-expanded", String(open === "style"));
+  activity.setAttribute("aria-expanded", String(open === "activity")); styling.setAttribute("aria-expanded", String(open === "style")); settings.setAttribute("aria-expanded", String(open === "settings"));
   if (open === "style") return drawStyle();
+  if (open === "settings") return drawSettings();
   const r = state.rules || {}, key = JSON.stringify([open, r, state.log]);
   if (!open || key === panelText) return;
   panelText = key;
@@ -78,6 +84,30 @@ function drawPanel() {
     make("h3", { textContent: "Changes by agents" }),
     (state.log || []).length ? make("ul", {}, ...state.log.map((e) => make("li", { className: e.undone ? "dim" : "" },
       `${new Date(e.at).toLocaleTimeString()} ${e.client}: `, (e.changes || []).slice(0, 4).map((c) => `${c.what}${c.from || c.to ? ` ${c.from || ""} → ${c.to || ""}` : ""}`).join("; "), e.undone ? " (undone)" : ""))) : make("p", { className: "dim", textContent: "None since vibeCAD started" }));
+}
+// The Settings panel: the version and its updates.
+function drawSettings() {
+  const u = state.update || {}, busy = ["checking", "downloading", "installing"].includes(u.step), key = `settings${JSON.stringify(u)}`;
+  if (panelText === key) return;
+  panelText = key;
+  const ask = (what, more) => () => send({ do: "update", what, ...more });
+  const says = u.step === "checking" ? "Checking for updates…" : u.step === "downloading" ? `Downloading ${u.offer}…` : u.step === "installing" ? `Installing ${u.offer}…`
+    : u.step === "installed" ? `${u.offer} is installed. It opens the next time you start vibeCAD.`
+    : u.offer ? `${u.offer} is available.` : u.checked_at ? `No newer version. Checked at ${new Date(u.checked_at).toLocaleTimeString()}.` : "Not checked yet.";
+  const box = (name, k, why) => {
+    const input = make("input", { type: "checkbox", checked: u[k] === true });
+    input.setAttribute("aria-label", name);
+    input.addEventListener("change", (e) => { if (e.isTrusted) ask("set", { [k]: input.checked })(); });
+    return [make("label", { className: "choice" }, input, name), make("p", { className: "dim", textContent: why })];
+  };
+  const buttons = u.step === "installed" ? [button("Restart now", ask("restart"), "main")]
+    : busy ? [] : [...(u.offer ? [button("Install update", ask("install"), "main")] : []), button("Check now", ask("check"))];
+  panel.replaceChildren(make("h3", { textContent: "Updates" }), make("p", {}, "vibeCAD ", make("b", { textContent: u.version || "" })), make("p", { textContent: says }),
+    ...(u.error ? [make("p", { className: "bad", textContent: u.error })] : []),
+    ...(u.step === "installed" ? [make("p", { className: "dim", textContent: "Restarting closes the window and ends the agent in the terminal." })] : []),
+    make("div", { className: "row" }, ...buttons),
+    ...box("Check automatically", "automatic", "When vibeCAD starts, and every 6 hours. Nothing is installed until you press Install update."),
+    ...box("Include release candidates", "candidates", "Early versions for testing. They can have more bugs."));
 }
 // The Style panel. A change shows at once and is saved a moment later.
 const STYLE = [
@@ -149,6 +179,7 @@ const css = make("style", { textContent: `${TUI}
   .presets{display:grid;grid-template-columns:repeat(4,1fr)} .preset{display:flex;align-items:center;padding:5px 7px;font-size:11.5px} .preset i{width:8px;height:12px;flex:none} .preset i:first-child{border-radius:3px 0 0 3px;box-shadow:inset 0 0 0 1px #fff3} .preset i:nth-child(3){border-radius:0 3px 3px 0;margin-right:6px}
   .preset[aria-pressed=true]{border-color:var(--a)!important;background:var(--soft)}
   .yolo{flex:none;background:var(--a);color:var(--b);padding:2px 5px;margin-left:6px;font-size:11px} .yolo[hidden]{display:none}
+  .news{color:var(--a)} .news[hidden]{display:none} .bad{color:#ff7a6b} .choice{display:flex;align-items:center;gap:8px} .choice input{accent-color:var(--a);width:15px;height:15px;margin:0} .choice+p{margin:2px 0 10px 23px}
   .detail{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.4;color:var(--dim);padding:0 8px}
   .slot{display:flex;gap:4px} .read{color:var(--dim);white-space:nowrap;padding-right:6px} strong{font-weight:600;text-transform:lowercase} .logo{flex:none;font-weight:700;font-size:14px;color:var(--a);padding-right:8px} .logo b{background:var(--a);color:var(--b);padding:2px 3px;margin-left:1px}
   .switch{flex:none;width:auto;padding:4px 6px;color:var(--dim);font-size:15px;line-height:1} .knob::before{content:"○"} .on .knob::before{content:"●";color:var(--a)}
@@ -177,6 +208,9 @@ function draw() {
   detail.textContent = scriptFailed && !appShown() ? "Onshape did not finish loading: the network changed. Retrying."
     : on ? state.detail || "" : state.sharing === false ? "Agents cannot see Onshape" : "";
   yolo.hidden = state.rules?.mode !== "yolo";
+  const u = state.update || {};
+  news.hidden = !u.offer;
+  news.textContent = u.step === "installed" ? "Restart to update" : `Update ${u.offer}`;
   drawCard(); drawPanel();
   read.textContent = on ? (state.read_at ? `Agent read ${ago(state.read_at)}` : "Not read by an agent yet") : "";
 }

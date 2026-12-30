@@ -46,6 +46,7 @@ pub struct State {
     pub gate: Gate,
     /// How the window looks.
     pub style: Value,
+    pub update: crate::update::Update,
     /// Changes made by agents since vibeCAD started, newest last.
     pub log: Vec<Value>,
     pub changes: u64,
@@ -115,7 +116,7 @@ pub fn update_headers(st: &State, pipe: &Pipe) {
         let info = json!({ "sharing": st.sharing, "read_at": st.read_at,
             "selected": report.map(|v| v["selection"]["total"].clone()),
             "detail": report.and_then(crate::context::headline).unwrap_or("Open a document to share it".into()),
-            "ask": st.pending.as_ref().map(|(_, _, ask)| ask), "rules": st.gate.describe(), "style": st.style, "busy": st.active.is_some(),
+            "ask": st.pending.as_ref().map(|(_, _, ask)| ask), "rules": st.gate.describe(), "style": st.style, "update": st.update.describe(), "busy": st.active.is_some(),
             "log": st.log.iter().rev().take(50).collect::<Vec<_>>() });
         pipe.send(Some(session), "Runtime.evaluate",
             json!({ "contextId": context, "expression": format!("__osbHeader({info})") }));
@@ -173,7 +174,7 @@ pub fn start(url: Option<&str>) -> Result<(), String> {
     let (mut child, pipe, messages) =
         browser::launch(&profile, url).map_err(|e| format!("cannot start Chromium: {e}"))?;
     let pipe = Arc::new(pipe);
-    let state = Arc::new(Mutex::new(State { sharing: !off_marker()?.exists(), gate: Gate::load()?, style: crate::style::load(), ..State::default() }));
+    let state = Arc::new(Mutex::new(State { sharing: !off_marker()?.exists(), gate: Gate::load()?, style: crate::style::load(), update: crate::update::Update::load(), ..State::default() }));
 
     let (s, p) = (state.clone(), pipe.clone());
     let turn = Arc::new(Mutex::new(()));
@@ -190,6 +191,8 @@ pub fn start(url: Option<&str>) -> Result<(), String> {
     let terminal = Terminal::new(pipe.clone(), profile.parent().unwrap().to_path_buf(), HEADER_WORLD);
     let (s, p, pid) = (state.clone(), pipe.clone(), child.id());
     std::thread::spawn(move || crate::style::watch(s, p, pid));
+    let (s, p) = (state.clone(), pipe.clone());
+    std::thread::spawn(move || crate::update::watch(s, p));
     let hosts_json = json!(hosts).to_string();
     let scripts = [ADAPTER, HEADER, TOOLS].map(|s| s.replace("// __OSB_MORE__", MORE_TOOLS).replace("__OSB_PENDING__", if crate::tools::try_pending() { "true" } else { "false" }).replace("__OSB_HOSTS__", &hosts_json).replace("__OSB_TERMINAL_CSS__", &json!(TERMINAL_CSS).to_string()));
     pipe.send(None, "Target.setDiscoverTargets", json!({ "discover": true }));
@@ -202,10 +205,11 @@ pub fn start(url: Option<&str>) -> Result<(), String> {
     terminal.shutdown();
     let _ = child.wait();
     let _ = fs::remove_file(&socket);
-    Ok(())
+    let restart = state.lock().unwrap().update.restart;
+    if restart { crate::update::reopen() } else { Ok(()) }
 }
 
-fn handle(msg: &Value, state: &Mutex<State>, pipe: &Arc<Pipe>, scripts: &[String; 3], hosts: &[String], terminal: &Arc<Terminal>) {
+fn handle(msg: &Value, state: &Arc<Mutex<State>>, pipe: &Arc<Pipe>, scripts: &[String; 3], hosts: &[String], terminal: &Arc<Terminal>) {
     let p = &msg["params"];
     let text = |v: &Value| v.as_str().unwrap_or("").to_string();
     match msg["method"].as_str() {
@@ -275,8 +279,13 @@ fn handle(msg: &Value, state: &Mutex<State>, pipe: &Arc<Pipe>, scripts: &[String
             let mut st = state.lock().unwrap();
             match p["payload"].as_str() {
                 Some(json) if json.starts_with('{') => {
-                    let msg = serde_json::from_str(json).unwrap_or_default();
-                    if let Err(e) = crate::tools::control(&msg, &mut st) {
+                    let msg: Value = serde_json::from_str(json).unwrap_or_default();
+                    let done = if msg["do"] == "update" {
+                        profile_path().and_then(|p| crate::update::control(&msg, &mut st, state, pipe, p.with_file_name("update")))
+                    } else {
+                        crate::tools::control(&msg, &mut st)
+                    };
+                    if let Err(e) = done {
                         eprintln!("{e}");
                     }
                     update_headers(&st, pipe);
@@ -395,7 +404,7 @@ fn dev_eval(script: &str, state: &Mutex<State>, pipe: &Pipe) -> Value {
     }
 }
 
-fn testing() -> bool {
+pub fn testing() -> bool {
     std::env::var_os("VIBECAD_TEST_HOST").is_some()
 }
 
