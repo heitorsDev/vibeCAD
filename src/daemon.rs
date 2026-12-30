@@ -56,6 +56,8 @@ pub struct State {
     /// Session of the page whose tool is running, and how much that page is scaled down.
     /// Only this page may ask for input.
     pub active: Option<(String, f64)>,
+    /// A tool is changing or showing something, with or without real input.
+    pub working: bool,
     /// When an agent last received context.
     pub read_at: Option<u64>,
 }
@@ -116,7 +118,7 @@ pub fn update_headers(st: &State, pipe: &Pipe) {
         let info = json!({ "sharing": st.sharing, "read_at": st.read_at,
             "selected": report.map(|v| v["selection"]["total"].clone()),
             "detail": report.and_then(crate::context::headline).unwrap_or("Open a document to share it".into()),
-            "ask": st.pending.as_ref().map(|(_, _, ask)| ask), "rules": st.gate.describe(), "style": st.style, "update": st.update.describe(), "busy": st.active.is_some(),
+            "ask": st.pending.as_ref().map(|(_, _, ask)| ask), "rules": st.gate.describe(), "style": st.style, "update": st.update.describe(), "busy": st.working, "hands": st.active.is_some(),
             "log": st.log.iter().rev().take(50).collect::<Vec<_>>() });
         pipe.send(Some(session), "Runtime.evaluate",
             json!({ "contextId": context, "expression": format!("__osbHeader({info})") }));
@@ -398,7 +400,7 @@ fn dev_eval(script: &str, state: &Mutex<State>, pipe: &Pipe) -> Value {
     }
     let script: String = serde_json::from_str(script).unwrap_or_default();
     let Some(session) = front_session(&state.lock().unwrap()) else { return json!({ "error": "no page" }) };
-    match crate::tools::active(state, &session, pipe, || pipe.eval(&session, None, &script, Duration::from_secs(50))) {
+    match crate::tools::active(state, &session, pipe, true, || pipe.eval(&session, None, &script, Duration::from_secs(50))) {
         Ok(v) => json!({ "value": v }),
         Err(e) => json!({ "error": e }),
     }

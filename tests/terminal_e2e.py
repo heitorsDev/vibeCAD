@@ -164,6 +164,19 @@ try:
     cdp("Input.insertText", text="ação"); until(lambda: got().endswith("ação"), "composed text arrives"); ok("accents arrive")
     n = len(got()); page("document.execCommand('insertText',false,'evil'); for(const t of ['keydown','keypress'])document.activeElement.dispatchEvent(new KeyboardEvent(t,{key:'x',keyCode:88,charCode:120,bubbles:true}))"); time.sleep(0.4)
     assert len(got()) == n, got()[n:]; ok("a page script cannot type into the terminal")
+    # ---- typing while an agent works: Onshape moves the keyboard to the fields it opens
+    on(find(tag="textarea", cls="xterm-helper-textarea"), "this.focus()"); page("window.thief=setInterval(()=>{const f=document.querySelector('#field');f.focus();f.select()},90);seen.length=0"); n = len(got())
+    words = "the wheel should be larger and touch the ball"
+    for c in words: type_(c); time.sleep(0.02)
+    until(lambda: len(got()) - n >= len(words), "every key arrives"); assert got()[n:] == words and page("document.querySelector('#field').value") == "" and not [x for x in page("seen") if x.startswith("key")], (got()[n:], page("seen")[:9])
+    cdp("Input.insertText", text="ção"); until(lambda: got().endswith("ção"), "accents"); page("clearInterval(thief)"); ok("what you type stays in the terminal while Onshape opens its own fields")
+    page("document.activeElement.blur()"); n = len(got()); type_("x"); until(lambda: got()[n:] == "x", "blur"); ok("the page cannot take the keyboard away")
+    r = page("(()=>{const r=document.querySelector('#field').getBoundingClientRect();return [r.x+9,r.y+9]})()"); mouse(*r); n = len(got()); type_("abc"); time.sleep(0.3)
+    assert page("document.querySelector('#field').value") == "abc" and len(got()) == n; page("document.querySelector('#field').value=''"); ok("a click in Onshape gives the keyboard to Onshape")
+    on(find(tag="textarea", cls="xterm-helper-textarea"), "this.focus()")
+    page("let i=0;window.wild=()=>{if(i++<500){document.querySelector('#field').focus()}};document.querySelector('#field').addEventListener('blur',wild)"); page("wild()"); time.sleep(0.5); assert page("i") <= 60, page("i"); page("document.querySelector('#field').removeEventListener('blur',wild)"); ok("a field that insists does not hang the window")
+    on(find(tag="textarea", cls="xterm-helper-textarea"), "this.focus()")
+
     # ---- images
     PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
     pic, text, bmp = [pathlib.Path(T, n) for n in ("my shot.png", "notes.txt", "old.bmp")]

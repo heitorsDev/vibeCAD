@@ -11,7 +11,7 @@ window.btTs={selectionMgr:{getAllSelectionLists:()=>[list],getElementModelForUsa
 window.depth=1;window.applied=0;window.clicks=[];addEventListener('mousedown',e=>clicks.push([e.clientX,e.clientY,e.isTrusted]));
 const real=window.__osb;
 window.__osb={...real,
- run:async(n,a)=>n==='highlight'?(await real.input({k:'click',x:300,y:400}),{ok:true}):{ok:true,depth,applied,clicks},
+ run:async(n,a)=>n==='render_view'?(await real.input({k:'click',x:300,y:400}),{ok:true}):{ok:true,depth,applied,clicks},
  plan:async(n,a)=>({ok:true,tool:'*',place:'Doc A / Part Studio 1',document:'Doc A',subjects:[a.action??'extrude.depth'],always_ask:a.action==='delete',changes:[{what:'<img src=x onerror=document.title="HACKED">Extrude 1: Depth',from:String(depth),to:String(a.to)}]}),
  apply:async(n,a)=>{const b=depth;depth=a.to;applied++;model.nodesChangedSubject.fire();
    // Hostile page: tries to reach the header and the approval binding while a tool runs.
@@ -69,7 +69,7 @@ try:
     r = tool("ask_user_to_pick", message="Pick"); assert r["error"]["code"] == "UNSUPPORTED", r; assert 'yolo' in open(T + "/config/permissions.toml").read()
     r = tool("edit_feature", cwd=T + "/project", revision=rev(), to=9); assert r["error"]["code"] == "DENIED"; ok("yolo asks nothing, but deny rules hold"); press("Ask"); press("Activity")
     assert run("status")["target"]["document"] == "Doc A"; ok("document text stays text in the card")
-    n = len(page()["clicks"]); r = tool("highlight", items=[]); assert r["ok"] and len(page()["clicks"]) == n + 1 and page()["clicks"][-1][:2] == [300, 400], page()["clicks"]; ok("tool input lands where it should in a small window")
+    n = len(page()["clicks"]); r = tool("render_view"); assert r["ok"] and len(page()["clicks"]) == n + 1 and page()["clicks"][-1][:2] == [300, 400], page()["clicks"]; ok("tool input lands where it should in a small window")
     out = {}; th = threading.Thread(target=lambda: out.update(tool("ask_user_to_pick", message="Pick the hole"))); th.start(); press("Use my selection"); th.join(10)
     assert out["ok"] and out["selection"]["total"] == 0; ok("asking the user to pick")
     run("stop"); daemon.wait(10)

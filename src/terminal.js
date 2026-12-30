@@ -139,6 +139,7 @@
   }
   // Gives the keyboard back to Onshape.
   function leave() {
+    kept = null;
     inside.activeElement?.blur();
     if (returnTo?.isConnected && returnTo !== document.body) returnTo.focus({ preventScroll: true });
     returnTo = null;
@@ -192,7 +193,8 @@
     drawBox();
     fit();
   }
-  changed = () => { paint(shell); colours(); draw(); };
+  let returned = () => {};
+  changed = () => { paint(shell); colours(); draw(); returned(); };
   const bytes = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
   window.__osbTerminal = (m) => {
     if (m.reset) term.reset();
@@ -244,6 +246,23 @@
   }
   const inTerminal = () => screen.contains(inside.activeElement);
 
+  // Onshape moves the keyboard to its own fields whenever a feature opens, also when an agent opens it. What you type
+  // to the agent would land in the feature it is editing. So the keyboard stays here until you click elsewhere.
+  // The exception is a tool that really presses keys in Onshape: it gets the keyboard, and gives it back.
+  let kept = null, tabbed = false, lent = false, takes = [];
+  const here = () => document.activeElement === shell && !!inside.activeElement;
+  function retake() {
+    if (!kept || state.hands || here() || !document.hasFocus()) return;
+    if (tabbed || !kept.isConnected || !kept.getClientRects().length) { kept = null; return; }
+    takes = [...takes.filter((t) => Date.now() - t < 1000), Date.now()];
+    if (takes.length > 30) { kept = null; return; } // something insists: do not fight over it for ever
+    kept.focus({ preventScroll: true });
+  }
+  inside.addEventListener("focusin", (e) => { kept = e.target.matches("textarea") ? e.target : null; tabbed = false; });
+  for (const t of ["focusin", "focusout", "blur"]) window.addEventListener(t, () => queueMicrotask(retake), true);
+  window.addEventListener("pointerdown", (e) => { if (e.isTrusted && e.target !== shell && !state.hands) kept = null; }, true);
+  returned = () => { if (lent && !state.hands) retake(); lent = !!state.hands; };
+
   // Keys whose press was taken here; their release is taken too. Others were pressed in Onshape,
   // which must see them released.
   const taken = new Set();
@@ -252,8 +271,12 @@
       if (taken.delete(e.code)) { e.stopImmediatePropagation(); if (inTerminal()) handOver(e); }
       return;
     }
-    if (e.target === shell) {
+    // The keyboard was taken a moment ago and is not back yet.
+    const caught = e.type === "keydown" && e.isTrusted && kept && !here();
+    if (caught) retake();
+    if (e.target === shell || (caught && here())) {
       if (e.type === "keydown") taken.add(e.code);
+      if (e.type === "keydown" && e.key === "Tab" && !inTerminal()) tabbed = true;
       e.stopImmediatePropagation();
       if (!e.isTrusted) { e.preventDefault(); return; }
       if (inTerminal()) {

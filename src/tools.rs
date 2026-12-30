@@ -119,7 +119,7 @@ pub fn run(call: &Value, state: &Mutex<State>, turn: &Mutex<()>, pipe: &Pipe) ->
         None => return fail("USER_BUSY", "Another change is still running or waiting for approval"),
     };
     if kind == "show" {
-        let mut out = active(state, &session, pipe, || {
+        let mut out = active(state, &session, pipe, USES_INPUT.contains(&page_tool.as_str()), || {
             let mut out = in_page("run", READ_LIMIT);
             if out["clip"].is_object() {
                 let shot = json!({ "format": "png", "clip": out["clip"] });
@@ -152,7 +152,7 @@ pub fn run(call: &Value, state: &Mutex<State>, turn: &Mutex<()>, pipe: &Pipe) ->
             None => fail("DENIED", "The user did not answer in time"),
         };
     }
-    let mut out = edit(&call, name, &session, state, pipe, &in_page);
+    let mut out = edit(&call, name, USES_INPUT.contains(&page_tool.as_str()), &session, state, pipe, &in_page);
     // Whatever failed before the change was sent, changed nothing.
     if out["error"].is_object() && out["error"]["applied"].is_null() {
         out["error"]["applied"] = json!(false);
@@ -176,18 +176,24 @@ fn wait_turn(turn: &Mutex<()>) -> Option<MutexGuard<'_, ()>> {
     }
 }
 
-/// The page may ask for keyboard and mouse input only while this runs.
-pub fn active<T>(state: &Mutex<State>, session: &str, pipe: &Pipe, f: impl FnOnce() -> T) -> T {
+/// The tools that still work Onshape's own controls with real keys and clicks, in page_ui.js.
+const USES_INPUT: [&str; 4] = ["render_view", "write_featurescript", "open_tab", "manage_tab"];
+
+/// Marks a tool as working. Only if it needs `input` may the page ask for keyboard and mouse input meanwhile, and
+/// only then is the page laid out larger. For all others, the window stays as it is and the user can keep typing.
+pub fn active<T>(state: &Mutex<State>, session: &str, pipe: &Pipe, input: bool, f: impl FnOnce() -> T) -> T {
     let limit = Duration::from_secs(5);
-    let room = pipe.call(Some(session), "Page.getLayoutMetrics", json!({}), limit).ok().and_then(|m| make_room(&m["cssLayoutViewport"]));
+    let metrics = || pipe.call(Some(session), "Page.getLayoutMetrics", json!({}), limit).ok();
+    let room = if input { metrics().and_then(|m| make_room(&m["cssLayoutViewport"])) } else { None };
     if let Some(size) = &room {
         let _ = pipe.call(Some(session), "Emulation.setDeviceMetricsOverride", size.clone(), limit);
         std::thread::sleep(Duration::from_millis(250));
     }
     let scale = room.as_ref().and_then(|r| r["scale"].as_f64()).unwrap_or(1.0);
-    let mark = |active| {
+    let mark = |active: Option<(String, f64)>| {
         let mut st = state.lock().unwrap();
-        st.active = active;
+        st.working = active.is_some();
+        st.active = active.filter(|_| input);
         update_headers(&st, pipe);
     };
     mark(Some((session.to_string(), scale)));
@@ -216,7 +222,7 @@ fn with_revision(mut out: Value, state: &Mutex<State>) -> Value {
     out
 }
 
-fn edit(call: &Value, name: &str, session: &str, state: &Mutex<State>, pipe: &Pipe, in_page: &dyn Fn(&str, Duration) -> Value) -> Value {
+fn edit(call: &Value, name: &str, input: bool, session: &str, state: &Mutex<State>, pipe: &Pipe, in_page: &dyn Fn(&str, Duration) -> Value) -> Value {
     let file_tool = crate::levels::handles(name);
     let stale = || {
         if file_tool {
@@ -276,7 +282,7 @@ fn edit(call: &Value, name: &str, session: &str, state: &Mutex<State>, pipe: &Pi
     }
     let started = now_ms();
     let before = state.lock().unwrap().revision;
-    let mut out = active(state, session, pipe, || in_page("apply", EDIT_LIMIT));
+    let mut out = active(state, session, pipe, input, || in_page("apply", EDIT_LIMIT));
     out["took_ms"] = json!(now_ms() - started);
     // The page says whether anything was changed. No answer from the page means nobody knows.
     if out["ok"] != true && out["error"]["applied"].is_null() {
