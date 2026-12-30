@@ -67,7 +67,7 @@ assert run("context").stdout == "" and run("context").returncode == 0; ok("hook 
 url = f"http://127.0.0.1:{srv.server_port}/documents/aaa/w/bbb/e/ccc"
 daemon = subprocess.Popen([BIN, "start", url], env=env)
 try:
-    s = until(lambda s: s.get("available") and s["target"]["tab_type"], "page is reported")
+    s = until(lambda s: s.get("available") and s["target"]["tab_type"], "page is reported", 60) # the first browser start on a fresh CI machine is slow
     assert s["target"]["document"] == "mock doc" and s["target"]["editable"] and s["selection"]["total"] == 0; ok("target and empty selection")
     t = time.time(); tell("select")
     s = until(lambda s: s["selection"]["total"] == 1, "selection arrives"); ms = (time.time() - t) * 1000
