@@ -85,7 +85,9 @@ try:
     assert installed.is_file() and first.poll() is None; ok("installs while vibeCAD keeps running")
     if WINDOWS: assert list(installed.parent.glob("vibecad-old-*.exe")) and path().lower().split(";").count(str(installed.parent).lower()) == 1; ok("the running program was moved aside, PATH has it once")
     else: assert "plugin install vibecad@vibecad" in (T / "claude.log").read_text(); ok("the plugin is updated too")
-    n = len(hits); press("Restart now"); assert first.wait(20) == 0
+    n = len(hits)
+    # It may close before it can answer that the button was pressed.
+    until(lambda: first.poll() is not None or run("test-press-text", "Restart now") and False, "closes to restart"); assert first.returncode == 0
     until(lambda: len(hits) > n and "error" not in json.loads(run("status").stdout or '{"error":1}'), "the new version opens"); ok("restarts into the installed version")
     if not WINDOWS:
         pids = [p for p in pathlib.Path("/proc").iterdir() if p.name.isdigit() and os.path.exists(p / "exe") and os.path.realpath(p / "exe") == str(installed.resolve())]
