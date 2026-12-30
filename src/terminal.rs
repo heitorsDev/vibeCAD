@@ -7,14 +7,16 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Output kept to redraw the terminal after a page reload.
 const HISTORY: usize = 400_000;
 const MAX_INPUT: usize = 200_000;
+const MAX_IMAGE: usize = 10_000_000;
+const KEEP_IMAGES: Duration = Duration::from_secs(7 * 24 * 3600);
 /// How long a program may take to exit when its terminal closes, before it is killed.
 const GRACE: Duration = Duration::from_secs(2);
 
@@ -199,6 +201,58 @@ fn printable(s: &str) -> String {
     s.chars().map(|c| if c == '\n' || !c.is_control() { c } else { ' ' }).collect()
 }
 
+/// The other way round. None if it is not base64.
+fn unbase64(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut bits, mut n) = (0u32, 0);
+    for c in text.trim_end_matches('=').bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        bits = bits << 6 | v as u32;
+        n += 6;
+        if n >= 8 {
+            n -= 8;
+            out.push((bits >> n) as u8);
+        }
+    }
+    Some(out)
+}
+
+/// The kind of image, from its first bytes: a name proves nothing. Only what agents can read.
+fn image_kind(b: &[u8]) -> Option<&'static str> {
+    match b {
+        [0x89, b'P', b'N', b'G', ..] => Some("png"),
+        [0xff, 0xd8, 0xff, ..] => Some("jpg"),
+        [b'G', b'I', b'F', b'8', ..] => Some("gif"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("webp"),
+        _ => None,
+    }
+}
+
+/// Saves an image for an agent, and removes those older than a week.
+fn save_image(dir: &Path, data: &str) -> Result<PathBuf, String> {
+    let bytes = unbase64(data).filter(|b| b.len() <= MAX_IMAGE).ok_or("The image is damaged or larger than 10 MB.")?;
+    let kind = image_kind(&bytes).ok_or("This kind of image is not supported.")?;
+    let failed = |e: std::io::Error| format!("The image could not be saved: {e}");
+    platform::private_dir(dir).map_err(failed)?;
+    for old in fs::read_dir(dir).map_err(failed)?.flatten() {
+        let age = old.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if old.file_name().to_string_lossy().starts_with("image-") && age.is_some_and(|a| a > KEEP_IMAGES) {
+            let _ = fs::remove_file(old.path());
+        }
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_micros();
+    let path = dir.join(format!("image-{now}.{kind}"));
+    fs::write(&path, bytes).map_err(failed)?;
+    Ok(path)
+}
+
 pub fn base64(bytes: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -305,6 +359,19 @@ impl Terminal {
                     self.kill_later(r.pty.clone());
                 }
             }
+            "image" if st.running.is_some() => match save_image(&self.data.join("images"), req["data"].as_str().unwrap_or("")) {
+                // A pasted path becomes an attachment. Quotes keep a path with spaces in one piece.
+                Ok(path) => {
+                    let path = path.to_string_lossy();
+                    let path = if path.contains(' ') { format!("\"{path}\"") } else { path.to_string() };
+                    self.press(&st, format!("\x1b[200~{path}\x1b[201~").into_bytes());
+                }
+                Err(e) => {
+                    if let Some(view) = st.views.get(session) {
+                        self.show(session, view, &json!({ "problem": e }));
+                    }
+                }
+            },
             "freeze" => {
                 st.next_frozen += 1;
                 let id = st.next_frozen;
@@ -493,6 +560,21 @@ mod tests {
         json!({ "available": true, "revision": 4, "errors": 0,
             "target": { "document": "d", "tab": "t", "tab_type": "Part Studio", "editable": true },
             "selection": { "total": total, "items": items } })
+    }
+
+    #[test]
+    fn images_are_checked_and_old_ones_removed() {
+        for b in [&b"\x89PNG\r\n"[..], b"a", b"ab", b"abc", b""] {
+            assert_eq!(unbase64(&base64(b)).as_deref(), Some(b));
+        }
+        let dir = std::env::temp_dir().join(format!("vibecad-images-{}", std::process::id()));
+        let first = save_image(&dir, &base64(b"\x89PNG1")).unwrap();
+        fs::File::options().write(true).open(&first).unwrap().set_modified(SystemTime::now() - KEEP_IMAGES * 2).unwrap();
+        let second = save_image(&dir, &base64(b"\xff\xd8\xff")).unwrap();
+        assert!(!first.exists() && second.extension().is_some_and(|e| e == "jpg"));
+        assert!(save_image(&dir, &base64(b"#!/bin/sh")).is_err() && save_image(&dir, "../x").is_err());
+        assert!(save_image(&dir, &base64(&[0x89; MAX_IMAGE + 1])).is_err());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

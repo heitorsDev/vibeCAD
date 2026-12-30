@@ -164,6 +164,33 @@ try:
     cdp("Input.insertText", text="ação"); until(lambda: got().endswith("ação"), "composed text arrives"); ok("accents arrive")
     n = len(got()); page("document.execCommand('insertText',false,'evil'); for(const t of ['keydown','keypress'])document.activeElement.dispatchEvent(new KeyboardEvent(t,{key:'x',keyCode:88,charCode:120,bubbles:true}))"); time.sleep(0.4)
     assert len(got()) == n, got()[n:]; ok("a page script cannot type into the terminal")
+    # ---- images
+    PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+    pic, text, bmp = [pathlib.Path(T, n) for n in ("my shot.png", "notes.txt", "old.bmp")]
+    pic.write_bytes(PNG); text.write_text("no"); bmp.write_bytes(b"BM" + (58).to_bytes(4, "little") + bytes(4) + (54).to_bytes(4, "little") + (40).to_bytes(4, "little") + (1).to_bytes(4, "little") * 2 + (1).to_bytes(2, "little") + (24).to_bytes(2, "little") + bytes(24) + bytes([0, 120, 255, 0]))
+    def given(n):
+        """The images whose paths were pasted since then."""
+        parts = got()[n:].split("\x1b[200~")[1:]
+        return [pathlib.Path(p.split("\x1b[201~")[0].strip('"')) for p in parts if "\x1b[201~" in p]
+    def drop(*files):
+        r = on(find("screen"), "const r=this.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]")
+        for t in ["dragEnter", "dragOver", "drop"]: cdp("Input.dispatchDragEvent", type=t, x=r[0], y=r[1], data={"items": [], "files": [str(f) for f in files], "dragOperationsMask": 1})
+    page("seen.length=0;for(const t of ['dragover','drop'])for(const c of [true,false])window.addEventListener(t,e=>seen.push(t),c)")
+    n = len(got()); drop(pic); until(lambda: len(given(n)) == 1, "a dropped image arrives"); p = given(n)[0]
+    assert p.read_bytes() == PNG and p.suffix == ".png" and p.parent.name == "images" and "drop" not in page("JSON.stringify(seen)") and page("location.href") == url, p; ok("a dropped image is saved and its path pasted, unseen by the page")
+    n = len(got()); cdp("DOM.setFileInputFiles", files=[str(pic), str(bmp)], nodeId=find(tag="input", label="Images for the agent")["nodeId"])
+    until(lambda: len(given(n)) == 2, "chosen images arrive"); assert all(p.read_bytes()[:4] == b"\x89PNG" for p in given(n)); ok("several images can be chosen, and other formats become PNG")
+    cdp("Browser.grantPermissions", permissions=["clipboardReadWrite", "clipboardSanitizedWrite"]); cdp("Page.bringToFront")
+    copy = lambda kind, body: cdp("Runtime.evaluate", awaitPromise=True, returnByValue=True, expression=f"(async()=>{{const b=await(await fetch('data:{kind};base64,{base64.b64encode(body).decode()}')).blob();await navigator.clipboard.write([new ClipboardItem({{'{kind}':b}})]);return 'done'}})()")
+    assert copy("image/png", PNG)["result"].get("value") == "done"
+    paste = lambda: cdp("Input.dispatchKeyEvent", type="rawKeyDown", key="v", code="KeyV", windowsVirtualKeyCode=86, modifiers=2, commands=["paste"])
+    on(find(tag="textarea", cls="xterm-helper-textarea"), "this.focus()"); n = len(got()); paste(); until(lambda: len(given(n)) == 1, "a pasted image arrives"); assert given(n)[0].read_bytes()[:4] == b"\x89PNG"; ok("Ctrl+V pastes an image")
+    assert copy("text/plain", b"plain words")["result"].get("value") == "done"; n = len(got()); paste(); until(lambda: got()[n:].strip("\x1b[]~012") == "plain words", "pasted text arrives"); ok("Ctrl+V still pastes text")
+    big = pathlib.Path(T, "big.png"); big.write_bytes(PNG + bytes(9_900_000)); n = len(got()); drop(big); until(lambda: len(given(n)) == 1, "a large image arrives"); assert given(n)[0].stat().st_size == big.stat().st_size
+    big.write_bytes(PNG + bytes(10_000_000)); n = len(got()); drop(big); until(lambda: "larger than 10 MB" in (on(find("notice"), "return this.innerText") or ""), "too large is said"); assert len(got()) == n; ok("images up to 10 MB")
+    n = len(got()); drop(text); until(lambda: "Only images" in (on(find("notice"), "return this.innerText") or ""), "other files are refused"); assert len(got()) == n
+    page("document.documentElement.lastElementChild.dispatchEvent(new DragEvent('drop',{bubbles:true,dataTransfer:(()=>{const d=new DataTransfer();d.items.add(new File(['x'],'x.png',{type:'image/png'}));return d})()}))"); time.sleep(0.4); assert len(got()) == n; ok("other files, and drops made by a page script, are refused"); shot("image")
+
     size(1000); until(lambda: [e["size"] for e in log() if "size" in e][-1][0] <= cols, "resize"); size(1280)
 
     # ---- the inline box

@@ -19,8 +19,13 @@
   const about = make("span", { className: "about" });
   const end = press("End", "End this agent", () => say({ do: "stop" }));
   const hide = press("Hide", "Hide the terminal. The agent keeps running", () => say({ do: "open", value: false }));
+  const picker = make("input", { type: "file", accept: "image/*", multiple: true, hidden: true });
+  picker.setAttribute("aria-label", "Images for the agent");
+  picker.addEventListener("change", (e) => { const files = [...picker.files]; picker.value = ""; if (e.isTrusted) attachImages(files); });
+  const image = press("Image", "Give the agent an image. You can also paste one, or drop it here", () => picker.click());
+  const notice = make("div", { className: "problem notice", hidden: true });
   const grip = make("div", { className: "grip", title: "Drag to resize" });
-  const side = make("div", { className: "side", hidden: true }, grip, make("div", { className: "top" }, about, end, hide), screen, welcome);
+  const side = make("div", { className: "side", hidden: true }, grip, make("div", { className: "top" }, about, image, end, hide), notice, picker, screen, welcome);
   side.setAttribute("role", "complementary");
   side.setAttribute("aria-label", "Agent terminal");
 
@@ -48,6 +53,47 @@
       black: "#2a2725", brightBlack: "#8a837b", yellow: "#f0b34a", brightYellow: "#ffcf7a", red: "#ff6b5e", brightRed: "#ff9489", green: "#8fce7d", brightGreen: "#b2e5a3",
       blue: s.accent, brightBlue: s.accent, magenta: "#d99bd0", brightMagenta: "#efbde8", cyan: "#86c7c1", brightCyan: "#aee3de", white: s.text, brightWhite: "#ffffff" };
   }
+
+  // ---- images. The agent runs in a terminal, which takes only text. So vibeCAD saves the image and pastes its path,
+  // which Claude Code and Codex turn into an attachment. Nothing is sent until you press Enter.
+
+  const READY = ["image/png", "image/jpeg", "image/gif", "image/webp"], MAX_IMAGE = 10_000_000;
+  let noticeEnds = 0;
+  function tell(text) {
+    notice.textContent = text;
+    notice.hidden = !text;
+    clearTimeout(noticeEnds);
+    if (text) noticeEnds = setTimeout(() => tell(""), 8000);
+  }
+  const base64 = (blob) => new Promise((done, failed) => {
+    const r = new FileReader();
+    r.onload = () => done(r.result.slice(r.result.indexOf(",") + 1));
+    r.onerror = () => failed(r.error);
+    r.readAsDataURL(blob);
+  });
+  /// Agents read four formats. Whatever else the browser can show becomes a PNG.
+  async function readable(file) {
+    if (READY.includes(file.type)) return file;
+    const picture = await createImageBitmap(file), canvas = new OffscreenCanvas(picture.width, picture.height);
+    canvas.getContext("2d").drawImage(picture, 0, 0);
+    return canvas.convertToBlob({ type: "image/png" });
+  }
+  async function attachImages(files) {
+    const images = files.filter((f) => f.type.startsWith("image/"));
+    if (!images.length) return tell("Only images can be added here.");
+    if (!now.running) return tell("Start an agent first, then add the image.");
+    if (menuOpen()) return tell("The agent is waiting for an answer in the terminal. Answer it first.");
+    tell("");
+    for (const f of images) {
+      try {
+        const blob = await readable(f);
+        if (blob.size > MAX_IMAGE) tell(`${f.name || "The image"} is larger than 10 MB.`);
+        else say({ do: "image", data: await base64(blob) });
+      } catch { tell(`${f.name || "The image"} could not be read.`); }
+    }
+    term.focus();
+  }
+  const imagesIn = (data) => [...(data?.files ?? [])].filter((f) => f.type.startsWith("image/"));
 
   grip.addEventListener("pointerdown", (e) => {
     if (!e.isTrusted) return;
@@ -129,7 +175,7 @@
     agent.setAttribute("aria-expanded", String(now.open));
     agent.textContent = now.running && !now.open ? "Agent ●" : "Agent";
     about.textContent = now.running ?? "";
-    end.hidden = !now.running;
+    end.hidden = image.hidden = !now.running;
     side.hidden = !now.open;
     side.style.width = `min(${wide()}px, 60vw)`;
     look.make_room(now.open ? wide() : 0);
@@ -151,6 +197,7 @@
   window.__osbTerminal = (m) => {
     if (m.reset) term.reset();
     if (m.data) term.write(bytes(m.data));
+    if (m.problem) tell(m.problem);
     if (m.frozen && boxOpen && m.frozen.ask === waitingFor) { frozen = m.frozen; drawBox(); }
     if (m.state) { now = m.state; draw(); }
   };
@@ -164,6 +211,7 @@
     .side{top:${HEIGHT}px;right:0;bottom:0;padding:0 10px 10px 14px}
     .grip{position:absolute;left:0;top:0;bottom:0;width:10px;cursor:col-resize} .grip:hover::after{content:"";position:absolute;left:4px;top:35%;bottom:35%;width:2px;border-radius:2px;background:var(--a)}
     .side>.top{display:flex;align-items:center;gap:2px;height:28px;flex:none} .about{flex:1;color:var(--a);text-transform:lowercase} .about:not(:empty)::before{content:"▌"}
+    .notice{padding:2px 6px 6px} .side.over{outline:2px dashed var(--a);outline-offset:-6px;border-radius:10px}
     .screen{flex:1;min-height:0;overflow:hidden} .xterm{height:100%;padding:0} .xterm .xterm-viewport,.xterm .xterm-scrollable-element{background:transparent!important} .xterm .xterm-viewport{scrollbar-width:none}
     .welcome{margin:auto 0;padding:0 6px} p{margin:0 0 12px} .dim{color:var(--dim)} .problem{color:#ff9489;margin:0}
     .start button{border:1px solid var(--line);padding:6px 14px} .start{margin-bottom:14px}
@@ -212,7 +260,7 @@
         if (e.type === "keydown" && e.ctrlKey && e.shiftKey && e.code === "KeyC") {
           e.preventDefault();
           if (term.hasSelection()) navigator.clipboard.writeText(term.getSelection()).catch(() => {});
-        } else if (!(e.type === "keydown" && e.ctrlKey && e.shiftKey && e.code === "KeyV")) handOver(e); // Ctrl+Shift+V becomes a paste event
+        } else if (!(e.type === "keydown" && e.ctrlKey && !e.altKey && e.code === "KeyV")) handOver(e); // Ctrl+V and Ctrl+Shift+V become a paste event
         return;
       }
       if (e.type !== "keydown" || e.isComposing) return;
@@ -235,6 +283,7 @@
     if (e.type === "beforeinput") { real = e.isTrusted; return; }
     const allowedText = e.isTrusted && (e.type !== "input" || real);
     if (e.type === "input") real = false;
+    if (e.type === "paste" && inTerminal() && e.isTrusted && imagesIn(e.clipboardData).length) { e.preventDefault(); attachImages(imagesIn(e.clipboardData)); return; }
     if (inside.activeElement === question) {
       if (e.type === "input") { if (allowedText) typed = question.value; else question.value = typed; }
     } else if (inTerminal()) {
@@ -243,6 +292,16 @@
   }
   for (const t of ["keydown", "keypress", "keyup"]) window.addEventListener(t, onKey, true);
   for (const t of ["beforeinput", "input", "compositionstart", "compositionupdate", "compositionend", "copy", "cut", "paste"]) window.addEventListener(t, onText, true);
+  // A file dropped on the panel is for the agent. Onshape would import it, and the browser would open it.
+  for (const t of ["dragenter", "dragover", "dragleave", "drop"]) window.addEventListener(t, (e) => {
+    const over = e.target === shell && !side.hidden && e.dataTransfer?.types.includes("Files");
+    side.classList.toggle("over", over && t !== "drop" && t !== "dragleave");
+    if (!over) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (t === "dragover") e.dataTransfer.dropEffect = "copy";
+    if (t === "drop" && e.isTrusted) attachImages([...e.dataTransfer.files]);
+  }, true);
   window.addEventListener("blur", (e) => { if (e.target === window) taken.clear(); });
   // Onshape must not treat clicks and scrolling here as its own. Releases pass: the terminal follows them on the document.
   for (const t of ["pointerdown", "mousedown", "click", "dblclick", "contextmenu", "wheel"]) shell.addEventListener(t, (e) => e.stopPropagation());
